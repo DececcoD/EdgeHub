@@ -8,11 +8,14 @@ A record of what the `sports_ingest.py` integration changed and how to undo it. 
 
 ## What changed (2026-12-05), in order
 
+(The three commits named in the change log below, plus `405b269`, added later the same day.)
+
 | Commit | What it does | Keep if reverting ESPN? |
 |---|---|---|
 | `0275ad2` | Expand team catalog to full rosters (124 teams), fix 4 wrong team names, add 3 cross-provider name aliases. Not ESPN-specific: real odds ingestion went from 2/46 to 46/46 games resolved. | **Yes**, keep it |
 | `38fcfa0` | ESPN ingestion: `lib/providers/espn/`, `lib/ingest/live-games-pipeline.ts`, `npm run ingest:live`, the `LiveGameState` table (migration `20261205055950_add_live_game_states`), and an `espn` provider row in the seed. | Revert |
 | `1e552d8` | Shows ESPN scores to users (Markets, Opportunities, Dashboard, Analyzer), the `SHOW_LIVE_SCORES` kill switch, and ESPN venue names. | Revert |
+| `405b269` | Pre-game "Scheduled · venue" display, season leaders, 60-second auto-refresh during live games, and the Dashboard's "Upcoming starts" panel built from all markets. Builds on `1e552d8`, so it must be reverted together with it, newest first. | Revert |
 
 ## Options, from lightest to heaviest
 
@@ -25,7 +28,8 @@ Set `SHOW_LIVE_SCORES=false` in the deployed environment and restart the app. Al
 ### 2. Remove the user-facing display, keep ingestion internal
 
 ```sh
-git revert 1e552d8
+git revert --no-commit 405b269 1e552d8
+git commit -m "Revert ESPN live scores display"
 ```
 
 No database change is needed. `LiveGameState` keeps filling, but nothing reads it for users.
@@ -33,7 +37,7 @@ No database change is needed. `LiveGameState` keeps filling, but nothing reads i
 ### 3. Remove the ESPN integration entirely (keeps the full team rosters)
 
 ```sh
-git revert --no-commit 1e552d8 38fcfa0
+git revert --no-commit 405b269 1e552d8 38fcfa0
 git commit -m "Revert ESPN live scores integration"
 npx prisma generate
 ```
