@@ -14,6 +14,7 @@ import { LineHistoryChart } from "@/components/charts/line-history-chart";
 import { TrackBetForm } from "@/components/analyzer/track-bet-form";
 import { WatchlistButton } from "@/components/analyzer/watchlist-button";
 import { ExplanationPanel } from "@/components/analyzer/explanation-panel";
+import { LiveGamePanel } from "@/components/ui/live-game";
 
 export default async function AnalyzerDetailPage({ params }: { params: { outcomeId: string } }) {
   const found = await findOutcome(params.outcomeId);
@@ -51,13 +52,18 @@ export default async function AnalyzerDetailPage({ params }: { params: { outcome
               {market.event.away.name} @ {market.event.home.name}
             </h1>
             <p className="text-sm text-paper-muted dark:text-ink-muted">
-              {outcome.label} - {market.event.status} - starts{" "}
+              {outcome.label} - {market.event.live?.state === "in" ? "in progress" : market.event.status} - starts{" "}
               {new Date(market.event.startAt).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
               {" "}({market.event.venue}, {market.event.isOutdoor ? "outdoor" : "indoor"})
             </p>
           </div>
           <FreshnessBadge state={outcome.dataQuality === "complete" ? (outcome.bestQuote?.freshness ?? "unavailable") : outcome.dataQuality} />
         </div>
+        {market.event.live && (
+          <div className="mt-3">
+            <LiveGamePanel event={market.event} />
+          </div>
+        )}
         <div className="mt-3 flex gap-2">
           <WatchlistButton outcomeId={outcome.outcomeId} saved={saved} />
           <Link href={`/alerts?create=1&subjectId=${outcome.outcomeId}&subjectLabel=${encodeURIComponent(`${market.event.away.name} @ ${market.event.home.name} - ${outcome.label}`)}`}>

@@ -25,6 +25,7 @@
  * calc functions, same gating rules, same shapes).
  */
 import { cache as reactCache } from "react";
+import { liveScoresEnabled, toLiveGameView } from "../live/live-scores";
 import { prisma } from "./prisma";
 
 /**
@@ -73,7 +74,8 @@ const marketInclude = {
   event: {
     include: {
       league: true,
-      participants: { include: { team: true } }
+      participants: { include: { team: true } },
+      liveState: true
     }
   },
   outcomes: {
@@ -105,6 +107,8 @@ function buildEventSummary(marketRow: { event: any }): EventSummary {
   const home = toTeamRef(homeParticipant);
   const away = toTeamRef(awayParticipant);
 
+  const live = toLiveGameView(event.liveState);
+
   return {
     id: event.id,
     leagueKey,
@@ -114,10 +118,12 @@ function buildEventSummary(marketRow: { event: any }): EventSummary {
     status: event.status === "final" ? "final" : event.status === "live" ? "live" : "scheduled",
     homeScore: event.homeScore ?? null,
     awayScore: event.awayScore ?? null,
-    // Real venue data isn't wired up yet (Venue rows aren't seeded) - same
-    // placeholder heuristic the mock layer uses, not a claim of real data.
-    venue: `${home.city} Arena`,
-    isOutdoor: leagueKey === "nfl" || leagueKey === "mlb"
+    // Real venue name from the live-scores feed when ESPN has reported this
+    // game (it does from schedule time on); otherwise the same placeholder
+    // heuristic the mock layer uses - Venue rows still aren't seeded.
+    venue: (liveScoresEnabled() ? event.liveState?.venueName : null) ?? `${home.city} Arena`,
+    isOutdoor: leagueKey === "nfl" || leagueKey === "mlb",
+    live
   };
 }
 

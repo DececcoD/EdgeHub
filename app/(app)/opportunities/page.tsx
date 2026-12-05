@@ -8,6 +8,7 @@ import { FreshnessBadge } from "@/components/ui/freshness-badge";
 import { EmptyState, LinkButton, Panel, PanelHeader } from "@/components/ui/primitives";
 import { formatPercentagePoints, formatSignedPercent } from "@/lib/calc/format";
 import type { LeagueKey, MarketType } from "@/lib/types";
+import { LiveScoreLine } from "@/components/ui/live-game";
 
 export default async function OpportunitiesPage({
   searchParams
@@ -100,6 +101,7 @@ export default async function OpportunitiesPage({
                       <Link href={`/analyzer/${row.outcomeId}`} className="hover:underline">
                         {row.event.away.name} @ {row.event.home.name}
                       </Link>
+                      <LiveScoreLine event={row.event} className="mt-0.5" />
                     </td>
                     <td className="px-4 py-2 capitalize">{row.marketType}</td>
                     <td className="px-4 py-2">{row.outcomeLabel}</td>

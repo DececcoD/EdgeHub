@@ -8,6 +8,7 @@ import { FreshnessDot } from "@/components/ui/freshness-badge";
 import { EmptyState, Panel, PanelHeader } from "@/components/ui/primitives";
 import type { LeagueKey, MarketType } from "@/lib/types";
 import clsx from "clsx";
+import { LiveScoreLine } from "@/components/ui/live-game";
 
 export default async function MarketsPage({
   searchParams
@@ -83,6 +84,7 @@ export default async function MarketsPage({
                               minute: "2-digit"
                             })}
                           </div>
+                          <LiveScoreLine event={market.event} className="mt-0.5" />
                         </td>
                       )}
                       {idx === 0 && (

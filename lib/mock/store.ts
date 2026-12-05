@@ -11,6 +11,7 @@
  * screenshots are stable within a run.
  */
 
+import { liveScoresEnabled } from "../live/live-scores";
 import { LEAGUES, SPORTSBOOKS, mockSlateTeams, type SportsbookDef } from "./catalog";
 import { mulberry32, pick, randInt } from "./prng";
 import { americanToDecimal, decimalToImpliedProbability } from "../calc/odds";
@@ -171,6 +172,45 @@ function finalScore(leagueKey: LeagueKey): { homeScore: number; awayScore: numbe
   return { homeScore, awayScore };
 }
 
+// Live-score sample data for mock mode. Derived from a hash of the event ID,
+// NOT the seeded rng - drawing from rng here would shift every later mock
+// value (odds, scores) and change the data existing tests were written for.
+const PERIODS: Record<LeagueKey, { count: number; label: (p: number) => string; clocked: boolean }> = {
+  nfl: { count: 4, label: (p) => `Q${p}`, clocked: true },
+  nba: { count: 4, label: (p) => `Q${p}`, clocked: true },
+  nhl: { count: 3, label: (p) => `P${p}`, clocked: true },
+  mlb: { count: 9, label: (p) => `Top ${p}`, clocked: false }
+};
+
+function hashInt(seed: string, salt: string, min: number, max: number): number {
+  let h = 2166136261;
+  for (const ch of seed + salt) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return min + ((h >>> 0) % (max - min + 1));
+}
+
+function mockLiveGame(event: EventSummary, msSinceStart: number, now: Date): EventSummary["live"] {
+  if (event.status === "scheduled" || !liveScoresEnabled()) return null;
+  const base = { leaders: [], observedAt: now.toISOString(), stale: false, source: "demo" as const };
+  if (event.status === "final") {
+    return { ...base, state: "post", statusDetail: "Final", period: null, clock: null, homeScore: event.homeScore, awayScore: event.awayScore };
+  }
+  const spec = PERIODS[event.leagueKey];
+  const progress = Math.min(0.95, Math.max(0.05, msSinceStart / GAME_DURATION_MS));
+  const period = Math.min(spec.count, Math.floor(progress * spec.count) + 1);
+  const [min, max] = SCORE_RANGES[event.leagueKey];
+  const score = (side: string) => Math.round(hashInt(event.id, side, min, max) * progress);
+  const clock = spec.clocked ? `${hashInt(event.id, "m", 0, 11)}:${String(hashInt(event.id, "s", 0, 59)).padStart(2, "0")}` : null;
+  return {
+    ...base,
+    state: "in",
+    statusDetail: clock ? `${spec.label(period)} ${clock}` : spec.label(period),
+    period,
+    clock,
+    homeScore: score("home"),
+    awayScore: score("away")
+  };
+}
+
 function buildEvents(now: Date): InternalEvent[] {
   const events: InternalEvent[] = [];
 
@@ -202,6 +242,7 @@ function buildEvents(now: Date): InternalEvent[] {
         venue: `${home.city} Arena`,
         isOutdoor: league.key === "nfl" || league.key === "mlb"
       };
+      event.live = mockLiveGame(event, msSinceStart, now);
 
       const markets: InternalMarket[] = [];
 

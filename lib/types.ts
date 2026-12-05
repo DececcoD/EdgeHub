@@ -29,6 +29,25 @@ export interface EventSummary {
   awayScore: number | null;
   venue: string;
   isOutdoor: boolean;
+  /** In-game / final state from the live-scores feed (lib/live/live-scores.ts).
+   * Absent when there's no feed data for this event or SHOW_LIVE_SCORES=false. */
+  live?: LiveGameView | null;
+}
+
+export interface LiveGameView {
+  state: "in" | "post";
+  /** Provider's own status text: "Q3 6:42", "Final", "Final/OT", "Halftime". */
+  statusDetail: string | null;
+  period: number | null;
+  clock: string | null;
+  homeScore: number | null;
+  awayScore: number | null;
+  leaders: { category: string; displayValue: string | null; athleteName: string | null; side: "home" | "away" | null }[];
+  observedAt: string; // ISO
+  /** True when an in-progress game's data hasn't refreshed recently - never shown as current. */
+  stale: boolean;
+  /** "espn" in real mode; "demo" for mock-mode sample data. */
+  source: "espn" | "demo";
 }
 
 export interface BookQuote {

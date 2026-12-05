@@ -7,6 +7,7 @@ import { formatPercentagePoints, formatSignedCurrency, formatSignedPercent } fro
 import { FreshnessBadge } from "@/components/ui/freshness-badge";
 import { OddsCell } from "@/components/ui/odds-cell";
 import { EmptyState, LinkButton, Metric, Panel, PanelHeader } from "@/components/ui/primitives";
+import { LiveScoreLine } from "@/components/ui/live-game";
 
 export default async function DashboardPage() {
   const session = await getSessionOrDemo();
@@ -94,6 +95,7 @@ export default async function DashboardPage() {
                       <Link href={`/analyzer/${row.outcomeId}`} className="hover:underline">
                         {row.event.away.name} @ {row.event.home.name}
                       </Link>
+                      <LiveScoreLine event={row.event} className="mt-0.5" />
                     </td>
                     <td className="px-4 py-2">{row.outcomeLabel}</td>
                     <td className="px-4 py-2">
