@@ -74,6 +74,35 @@ async function main() {
   await prisma.provider.upsert({ where: { key: "kalshi" }, update: {}, create: { key: "kalshi", name: "Kalshi" } });
   await prisma.provider.upsert({ where: { key: "polymarket" }, update: {}, create: { key: "polymarket", name: "Polymarket" } });
 
+  // Team-name aliases (lib/mock/catalog.ts): the few names ESPN and The Odds
+  // API spell differently ("LA Clippers" vs "Los Angeles Clippers"). Written
+  // as ProviderMapping rows - the cache lib/ingest/identity.ts's resolveTeam()
+  // already checks first - for every provider that resolves team names.
+  console.log("Seeding team-name aliases...");
+  const aliasProviders = await prisma.provider.findMany({ where: { key: { in: ["the-odds-api", "espn"] } } });
+  let aliasCount = 0;
+  for (const league of LEAGUES) {
+    const leagueRecord = await prisma.league.findUniqueOrThrow({ where: { key: league.key } });
+    for (const team of league.teams) {
+      if (!team.aliases?.length) continue;
+      const teamRecord = await prisma.team.findUniqueOrThrow({ where: { leagueId_key: { leagueId: leagueRecord.id, key: team.key } } });
+      for (const alias of team.aliases) {
+        for (const provider of aliasProviders) {
+          const existing = await prisma.providerMapping.findFirst({
+            where: { providerId: provider.id, entityType: "team", sourceKey: alias, canonicalId: teamRecord.id }
+          });
+          if (!existing) {
+            await prisma.providerMapping.create({
+              data: { providerId: provider.id, entityType: "team", sourceKey: alias, canonicalId: teamRecord.id, confidence: 1.0, reviewedAt: new Date() }
+            });
+          }
+          aliasCount += 1;
+        }
+      }
+    }
+  }
+  console.log(`  ${aliasCount} alias mappings`);
+
   console.log("Seed complete.");
 }
 

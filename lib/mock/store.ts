@@ -11,7 +11,7 @@
  * screenshots are stable within a run.
  */
 
-import { LEAGUES, SPORTSBOOKS, type SportsbookDef } from "./catalog";
+import { LEAGUES, SPORTSBOOKS, mockSlateTeams, type SportsbookDef } from "./catalog";
 import { mulberry32, pick, randInt } from "./prng";
 import { americanToDecimal, decimalToImpliedProbability } from "../calc/odds";
 import { deVigProportional } from "../calc/devig";
@@ -175,7 +175,7 @@ function buildEvents(now: Date): InternalEvent[] {
   const events: InternalEvent[] = [];
 
   for (const league of LEAGUES) {
-    const teams: TeamRef[] = league.teams.map((t) => ({ ...t, leagueKey: league.key }));
+    const teams: TeamRef[] = mockSlateTeams(league).map(({ key, name, city }) => ({ key, name, city, leagueKey: league.key }));
     const shuffled = [...teams].sort(() => rng() - 0.5);
 
     for (let i = 0; i + 1 < shuffled.length; i += 2) {

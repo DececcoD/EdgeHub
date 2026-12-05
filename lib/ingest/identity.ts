@@ -66,7 +66,8 @@ export async function resolveTeam(
 
   const candidates = await prisma.team.findMany({ where: { leagueId } });
   const normalized = providerTeamName.trim().toLowerCase();
-  const matches = candidates.filter((team) => `${team.city} ${team.name}`.trim().toLowerCase() === normalized);
+  // city is nullable/empty for teams with no city in their name (the Athletics) - never let it render as "null".
+  const matches = candidates.filter((team) => `${team.city ?? ""} ${team.name}`.trim().toLowerCase() === normalized);
 
   if (matches.length !== 1) {
     await recordMappingException(
