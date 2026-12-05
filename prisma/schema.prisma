@@ -222,11 +222,44 @@ model Event {
   sourceConfidence  Float         @default(1.0)
   participants      EventParticipant[]
   markets           Market[]
+  liveState         LiveGameState?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
 
   @@index([leagueId, canonicalStartAt])
   @@map("events")
+}
+
+/// Latest live game state per canonical Event, from ESPN's unofficial
+/// scoreboard (lib/ingest/live-games-pipeline.ts). INTERNAL ONLY - not
+/// rendered to end users until DECISIONS.md item 9 (ESPN data rights) is
+/// cleared. Deliberately separate from Event.homeScore/awayScore: those are
+/// the licensed Odds API's settlement source of truth and this table never
+/// writes to them - it only cross-checks them (resultDiscrepancy).
+model LiveGameState {
+  id                String   @id @default(uuid())
+  eventId           String   @unique
+  event             Event    @relation(fields: [eventId], references: [id])
+  providerId        String
+  provider          Provider @relation(fields: [providerId], references: [id])
+  providerEventId   String
+  state             String // "pre" | "in" | "post"
+  statusName        String?
+  statusDetail      String?
+  completed         Boolean  @default(false)
+  period            Int?
+  clock             String?
+  homeScore         Int?
+  awayScore         Int?
+  venueName         String?
+  leaders           Json?
+  /// True when ESPN's final score disagrees with the Odds API's final score already on Event.
+  resultDiscrepancy Boolean  @default(false)
+  observedAt        DateTime
+  updatedAt         DateTime @updatedAt
+
+  @@index([providerId, providerEventId])
+  @@map("live_game_states")
 }
 
 model EventParticipant {
@@ -311,6 +344,7 @@ model Provider {
   oddsSnapshots OddsSnapshot[]
   ingestionRuns IngestionRun[]
   sourceEntities SourceEntity[]
+  liveGameStates LiveGameState[]
 
   @@map("providers")
 }

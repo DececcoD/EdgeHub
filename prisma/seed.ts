@@ -74,6 +74,9 @@ async function main() {
   await prisma.provider.upsert({ where: { key: "kalshi" }, update: {}, create: { key: "kalshi", name: "Kalshi" } });
   await prisma.provider.upsert({ where: { key: "polymarket" }, update: {}, create: { key: "polymarket", name: "Polymarket" } });
 
+  console.log("Seeding live game-state provider (internal only - DECISIONS.md item 9)...");
+  await prisma.provider.upsert({ where: { key: "espn" }, update: {}, create: { key: "espn", name: "ESPN (unofficial scoreboard)" } });
+
   // Team-name aliases (lib/mock/catalog.ts): the few names ESPN and The Odds
   // API spell differently ("LA Clippers" vs "Los Angeles Clippers"). Written
   // as ProviderMapping rows - the cache lib/ingest/identity.ts's resolveTeam()
