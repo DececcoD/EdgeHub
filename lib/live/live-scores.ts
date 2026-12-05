@@ -40,23 +40,32 @@ function parseLeaders(raw: unknown): LiveGameView["leaders"] {
 }
 
 /**
- * Null for a game that hasn't started - pre-game ESPN data adds nothing
- * users don't already see (start time), and a 0-0 "score" would mislead.
+ * Pre-game games are included (shown as "Scheduled" with venue and season
+ * leaders, so users can see the feed is connected before tip-off), but
+ * never with a score - a pre-game 0-0 would mislead. normalize.ts already
+ * stores null scores for "pre"; they're forced null here too in case an
+ * older row predates that.
  */
 export function toLiveGameView(row: LiveGameStateRow | null | undefined, now: Date = new Date()): LiveGameView | null {
   if (!row || !liveScoresEnabled()) return null;
-  if (row.state !== "in" && row.state !== "post") return null;
+  if (row.state !== "pre" && row.state !== "in" && row.state !== "post") return null;
+  const isPre = row.state === "pre";
   const ageMs = now.getTime() - row.observedAt.getTime();
   return {
     state: row.state,
     statusDetail: row.statusDetail,
     period: row.period,
     clock: row.clock,
-    homeScore: row.homeScore,
-    awayScore: row.awayScore,
+    homeScore: isPre ? null : row.homeScore,
+    awayScore: isPre ? null : row.awayScore,
     leaders: parseLeaders(row.leaders),
     observedAt: row.observedAt.toISOString(),
     stale: row.state === "in" && ageMs > LIVE_STALE_AFTER_MS,
     source: "espn"
   };
+}
+
+/** True when any of these events is in progress - pages use it to auto-refresh only while it matters. */
+export function anyGameInProgress(events: { live?: LiveGameView | null }[]): boolean {
+  return events.some((e) => e.live?.state === "in");
 }

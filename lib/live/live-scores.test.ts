@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { LIVE_STALE_AFTER_MS, toLiveGameView, type LiveGameStateRow } from "./live-scores";
+import { LIVE_STALE_AFTER_MS, anyGameInProgress, toLiveGameView, type LiveGameStateRow } from "./live-scores";
 
 const NOW = new Date("2026-12-06T01:00:00Z");
 const row = (over: Partial<LiveGameStateRow> = {}): LiveGameStateRow => ({
@@ -33,9 +33,21 @@ describe("toLiveGameView", () => {
     });
   });
 
-  it("returns null for a game that hasn't started, or no row at all", () => {
-    expect(toLiveGameView(row({ state: "pre", homeScore: null, awayScore: null }), NOW)).toBeNull();
+  it("includes a scheduled game but never with a score, and never as stale", () => {
+    const old = new Date(NOW.getTime() - 24 * 3600_000);
+    const view = toLiveGameView(row({ state: "pre", statusDetail: "Sat, December 5th at 7:00 PM EST", homeScore: 0, awayScore: 0, observedAt: old }), NOW)!;
+    expect(view).toMatchObject({ state: "pre", homeScore: null, awayScore: null, stale: false });
+  });
+
+  it("returns null for no row, or a state it doesn't recognise", () => {
     expect(toLiveGameView(null, NOW)).toBeNull();
+    expect(toLiveGameView(row({ state: "weird" }), NOW)).toBeNull();
+  });
+
+  it("anyGameInProgress is true only when a game is in progress", () => {
+    const view = (state: string) => ({ live: toLiveGameView(row({ state }), NOW) });
+    expect(anyGameInProgress([view("pre"), view("post"), { live: null }, {}])).toBe(false);
+    expect(anyGameInProgress([view("pre"), view("in")])).toBe(true);
   });
 
   it("marks an in-progress game stale once its data stops refreshing - never shown as current", () => {

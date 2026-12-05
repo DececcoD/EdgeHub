@@ -72,3 +72,4 @@ To inspect the old code without changing `main`, use `git checkout pre-espn-scri
 ## Change log
 
 - **2026-12-05**: Integration added in the three commits above. Item 9 is recorded as a founder decision to show ESPN data to users; it is not a licensing clearance.
+- **2026-12-05, later**: Pre-game "Scheduled · venue" display, season leaders on the game card, a 60-second auto-refresh while a game is live, and the Dashboard's "Upcoming starts" panel now built from all markets. All of this is display-layer code, so it's covered by option 1 (kill switch) and option 2 (reverting the display commit plus this one, newest first).

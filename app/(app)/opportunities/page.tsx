@@ -9,6 +9,8 @@ import { EmptyState, LinkButton, Panel, PanelHeader } from "@/components/ui/prim
 import { formatPercentagePoints, formatSignedPercent } from "@/lib/calc/format";
 import type { LeagueKey, MarketType } from "@/lib/types";
 import { LiveScoreLine } from "@/components/ui/live-game";
+import { LiveScoreRefresh } from "@/components/realtime/live-score-refresh";
+import { anyGameInProgress } from "@/lib/live/live-scores";
 
 export default async function OpportunitiesPage({
   searchParams
@@ -48,6 +50,7 @@ export default async function OpportunitiesPage({
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
+      <LiveScoreRefresh active={anyGameInProgress(visibleRows.map((r) => r.event))} />
       <div className="flex items-center justify-between gap-2">
         <FilterBar showMinEdge />
         {entitlements.advancedFilters === "full" ? (

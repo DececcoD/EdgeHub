@@ -25,12 +25,39 @@ function scoreText(event: EventSummary, live: LiveGameView): string | null {
   return `${event.away.key} ${live.awayScore} - ${live.homeScore} ${event.home.key}`;
 }
 
-/** One-line status for table rows: "LIVE  Q3 6:42  BOS 81 - 78 LAL" or "Final  KC 17 - 10 LAR". */
-export function LiveScoreLine({ event, className, showScore = true }: { event: EventSummary; className?: string; showScore?: boolean }) {
+/**
+ * One-line status for table rows: "LIVE  Q3 6:42  BOS 81 - 78 LAL",
+ * "Final  KC 17 - 10 LAR", or pre-game "Scheduled · Madison Square Garden".
+ * showVenue is for the pre-game line only (callers that already print the
+ * venue nearby, like the game card, turn it off).
+ */
+export function LiveScoreLine({
+  event,
+  className,
+  showScore = true,
+  showVenue = true
+}: {
+  event: EventSummary;
+  className?: string;
+  showScore?: boolean;
+  showVenue?: boolean;
+}) {
   const live = event.live;
   if (!live) return null;
   const score = showScore ? scoreText(event, live) : null;
   const isLive = live.state === "in";
+
+  if (live.state === "pre") {
+    return (
+      <div
+        className={clsx("flex flex-wrap items-center gap-x-1.5 text-xs text-paper-muted dark:text-ink-muted", className)}
+        title={`${sourceLabel(live)} - ${live.statusDetail ?? "scheduled"} - updated ${ago(live.observedAt)}`}
+      >
+        <span className="font-semibold uppercase">Scheduled</span>
+        {showVenue && <span>· {event.venue}</span>}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -56,6 +83,7 @@ export function LiveGamePanel({ event }: { event: EventSummary }) {
   const live = event.live;
   if (!live) return null;
   const isLive = live.state === "in";
+  const isPre = live.state === "pre";
   const teamLeaders = (side: "home" | "away" | null) => live.leaders.filter((l) => l.side === side && l.athleteName);
 
   const row = (side: "away" | "home") => {
@@ -70,9 +98,11 @@ export function LiveGamePanel({ event }: { event: EventSummary }) {
           {team.name}
           <span className="ml-1 text-xs text-paper-muted dark:text-ink-muted">{side === "home" ? "Home" : "Away"}</span>
         </span>
-        <span className={clsx("font-mono tabular text-2xl", leading ? "font-semibold" : "text-paper-muted dark:text-ink-muted")}>
-          {score ?? "-"}
-        </span>
+        {!isPre && (
+          <span className={clsx("font-mono tabular text-2xl", leading ? "font-semibold" : "text-paper-muted dark:text-ink-muted")}>
+            {score ?? "-"}
+          </span>
+        )}
       </div>
     );
   };
@@ -84,15 +114,23 @@ export function LiveGamePanel({ event }: { event: EventSummary }) {
   return (
     <section aria-label="Game score" className="rounded-xs border border-paper-200 p-3 dark:border-ink-800">
       <div className="mb-2 flex items-center justify-between text-xs">
-        <LiveScoreLine event={event} showScore={false} />
+        <span className="flex items-center gap-1.5">
+          <LiveScoreLine event={event} showScore={false} showVenue={false} />
+          {isPre && live.statusDetail && <span className="text-paper-muted dark:text-ink-muted">{live.statusDetail}</span>}
+        </span>
         <span className="text-paper-muted dark:text-ink-muted">{event.venue}</span>
       </div>
       <div className="flex flex-col gap-1">
         {row("away")}
         {row("home")}
       </div>
+      {leaders.length > 0 && isPre && (
+        <p className="mt-3 border-t border-paper-200 pt-2 text-[11px] font-semibold uppercase tracking-wide text-paper-muted dark:border-ink-800 dark:text-ink-muted">
+          Season leaders
+        </p>
+      )}
       {leaders.length > 0 && (
-        <ul className="mt-3 grid gap-1 border-t border-paper-200 pt-2 text-xs dark:border-ink-800 sm:grid-cols-2">
+        <ul className={clsx("grid gap-1 text-xs sm:grid-cols-2", isPre ? "mt-1" : "mt-3 border-t border-paper-200 pt-2 dark:border-ink-800")}>
           {leaders.slice(0, 6).map((l, i) => (
             <li key={`${l.category}-${l.side}-${i}`} className="flex justify-between gap-2">
               <span className="text-paper-muted dark:text-ink-muted">

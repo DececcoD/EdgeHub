@@ -35,13 +35,15 @@ export interface EventSummary {
 }
 
 export interface LiveGameView {
-  state: "in" | "post";
-  /** Provider's own status text: "Q3 6:42", "Final", "Final/OT", "Halftime". */
+  /** "pre" = scheduled (no score shown); "in" = in progress; "post" = final, postponed, or canceled. */
+  state: "pre" | "in" | "post";
+  /** Provider's own status text: "Q3 6:42", "Final", "Halftime", "Sat, December 5th at 7:00 PM EST". */
   statusDetail: string | null;
   period: number | null;
   clock: string | null;
   homeScore: number | null;
   awayScore: number | null;
+  /** In-game leaders once a game starts; ESPN lists season leaders before it does. */
   leaders: { category: string; displayValue: string | null; athleteName: string | null; side: "home" | "away" | null }[];
   observedAt: string; // ISO
   /** True when an in-progress game's data hasn't refreshed recently - never shown as current. */

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getSessionOrDemo } from "@/lib/auth/session";
-import { findOutcome, getFreshnessHealth, listOpportunities } from "@/lib/data-source";
+import { findOutcome, getFreshnessHealth, listMarkets, listOpportunities } from "@/lib/data-source";
 import { listBets, listWatchlist } from "@/lib/mock/user-data";
 import { roi } from "@/lib/calc/performance";
 import { formatPercentagePoints, formatSignedCurrency, formatSignedPercent } from "@/lib/calc/format";
@@ -8,6 +8,8 @@ import { FreshnessBadge } from "@/components/ui/freshness-badge";
 import { OddsCell } from "@/components/ui/odds-cell";
 import { EmptyState, LinkButton, Metric, Panel, PanelHeader } from "@/components/ui/primitives";
 import { LiveScoreLine } from "@/components/ui/live-game";
+import { LiveScoreRefresh } from "@/components/realtime/live-score-refresh";
+import { anyGameInProgress } from "@/lib/live/live-scores";
 
 export default async function DashboardPage() {
   const session = await getSessionOrDemo();
@@ -28,13 +30,29 @@ export default async function DashboardPage() {
     await Promise.all(listWatchlist(session.userId).map((id) => findOutcome(id)))
   ).filter((x): x is NonNullable<typeof x> => x !== null);
 
+  // Built from every market, not just ranked opportunities: when odds go
+  // stale nothing clears the opportunity gates, and this panel used to go
+  // blank with it - even though the games themselves are still coming up.
+  // In-progress games first (real mode can't rely on Event.status for that,
+  // since the odds pipeline only marks games final; the live-scores feed
+  // knows), then soonest start. Finals and long-past games are dropped.
+  const GAME_WINDOW_MS = 4 * 3600_000;
+  const nowMs = Date.now();
   const seenEventIds = new Set<string>();
-  const upcoming = [...fallbackOpportunities]
-    .sort((a, b) => new Date(a.event.startAt).getTime() - new Date(b.event.startAt).getTime())
-    .filter((row) => {
-      if (seenEventIds.has(row.event.id)) return false;
-      seenEventIds.add(row.event.id);
+  const upcoming = (await listMarkets())
+    .filter((m) => {
+      if (seenEventIds.has(m.event.id) || !m.outcomes[0]) return false;
+      const finished = m.event.status === "final" || m.event.live?.state === "post";
+      const tooOld = new Date(m.event.startAt).getTime() < nowMs - GAME_WINDOW_MS && m.event.live?.state !== "in";
+      if (finished || tooOld) return false;
+      seenEventIds.add(m.event.id);
       return true;
+    })
+    .map((m) => ({ outcomeId: m.outcomes[0]!.outcomeId, event: m.event }))
+    .sort((a, b) => {
+      const liveA = a.event.live?.state === "in" ? 0 : 1;
+      const liveB = b.event.live?.state === "in" ? 0 : 1;
+      return liveA - liveB || new Date(a.event.startAt).getTime() - new Date(b.event.startAt).getTime();
     })
     .slice(0, 5);
 
@@ -43,6 +61,13 @@ export default async function DashboardPage() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
+      <LiveScoreRefresh
+        active={anyGameInProgress([
+          ...fallbackOpportunities.map((r) => r.event),
+          ...upcoming.map((r) => r.event),
+          ...watchlist.map((w) => w.market.event)
+        ])}
+      />
       {slaBreached && (
         <div className="rounded-xs border border-caution bg-caution-soft px-4 py-3 text-sm text-ink-950">
           <span className="font-medium">Data health notice:</span> {(health.pctHealthy * 100).toFixed(1)}% of quotes are
@@ -119,11 +144,17 @@ export default async function DashboardPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Panel>
           <PanelHeader title="Upcoming starts" subtitle="Next events across your slate" />
+          {upcoming.length === 0 ? (
+            <EmptyState title="No upcoming games" description="Games appear here once odds have been ingested for them." />
+          ) : (
           <ul className="divide-y divide-paper-200 dark:divide-ink-800">
             {upcoming.map((row) => (
-              <li key={row.outcomeId} className="flex items-center justify-between px-4 py-2 text-sm">
+              <li key={row.outcomeId} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
                 <span>
-                  {row.event.away.name} @ {row.event.home.name}
+                  <Link href={`/analyzer/${row.outcomeId}`} className="hover:underline">
+                    {row.event.away.name} @ {row.event.home.name}
+                  </Link>
+                  <LiveScoreLine event={row.event} className="mt-0.5" />
                 </span>
                 <time className="font-mono tabular text-xs text-paper-muted dark:text-ink-muted">
                   {new Date(row.event.startAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
@@ -131,6 +162,7 @@ export default async function DashboardPage() {
               </li>
             ))}
           </ul>
+          )}
         </Panel>
 
         <Panel>
@@ -141,9 +173,12 @@ export default async function DashboardPage() {
             <ul className="divide-y divide-paper-200 dark:divide-ink-800">
               {watchlist.map(({ market, outcome }) => (
                 <li key={outcome.outcomeId} className="flex items-center justify-between px-4 py-2 text-sm">
-                  <Link href={`/analyzer/${outcome.outcomeId}`} className="hover:underline">
-                    {market.event.away.name} @ {market.event.home.name} - {outcome.label}
-                  </Link>
+                  <span>
+                    <Link href={`/analyzer/${outcome.outcomeId}`} className="hover:underline">
+                      {market.event.away.name} @ {market.event.home.name} - {outcome.label}
+                    </Link>
+                    <LiveScoreLine event={market.event} className="mt-0.5" />
+                  </span>
                   <FreshnessBadge state={outcome.dataQuality === "complete" ? "current" : "partial"} />
                 </li>
               ))}

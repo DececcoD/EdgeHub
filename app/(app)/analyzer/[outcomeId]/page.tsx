@@ -15,6 +15,8 @@ import { TrackBetForm } from "@/components/analyzer/track-bet-form";
 import { WatchlistButton } from "@/components/analyzer/watchlist-button";
 import { ExplanationPanel } from "@/components/analyzer/explanation-panel";
 import { LiveGamePanel } from "@/components/ui/live-game";
+import { LiveScoreRefresh } from "@/components/realtime/live-score-refresh";
+import { anyGameInProgress } from "@/lib/live/live-scores";
 
 export default async function AnalyzerDetailPage({ params }: { params: { outcomeId: string } }) {
   const found = await findOutcome(params.outcomeId);
@@ -42,6 +44,7 @@ export default async function AnalyzerDetailPage({ params }: { params: { outcome
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4">
+      <LiveScoreRefresh active={anyGameInProgress([market.event])} />
       <Panel className="p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
