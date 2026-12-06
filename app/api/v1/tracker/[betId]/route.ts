@@ -3,8 +3,11 @@ import { getSessionOrDemo } from "@/lib/auth/session";
 import { settleTrackedBet } from "@/lib/mock/user-data";
 import { apiError, parseBody } from "@/lib/api/error";
 import { settleBetSchema } from "@/lib/api/schemas";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function PATCH(request: Request, { params }: { params: { betId: string } }) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   const session = await getSessionOrDemo();
   const parsed = await parseBody(request, settleBetSchema);
   if (!parsed.ok) return parsed.response;

@@ -54,7 +54,7 @@ export function LiveScoreLine({
         title={`${sourceLabel(live)} - ${live.statusDetail ?? "scheduled"} - updated ${ago(live.observedAt)}`}
       >
         <span className="font-semibold uppercase">Scheduled</span>
-        {showVenue && <span>· {event.venue}</span>}
+        {showVenue && event.venue && <span>· {event.venue}</span>}
       </div>
     );
   }
@@ -118,7 +118,7 @@ export function LiveGamePanel({ event }: { event: EventSummary }) {
           <LiveScoreLine event={event} showScore={false} showVenue={false} />
           {isPre && live.statusDetail && <span className="text-paper-muted dark:text-ink-muted">{live.statusDetail}</span>}
         </span>
-        <span className="text-paper-muted dark:text-ink-muted">{event.venue}</span>
+        {event.venue && <span className="text-paper-muted dark:text-ink-muted">{event.venue}</span>}
       </div>
       <div className="flex flex-col gap-1">
         {row("away")}

@@ -2,7 +2,9 @@ import { test, expect } from "@playwright/test";
 
 /**
  * lib/auth/require-admin.ts gates /admin on session.role === "admin" - the
- * seeded demo account is the one mock-mode account with that role; every
+ * seeded demo account is the one mock-mode account with that role, and only
+ * when DEMO_ADMIN_ENABLED="true" (set for the e2e server in
+ * playwright.config.ts; off by default for deployment safety); every
  * freshly signed-up account defaults to "user" and should get a real 404,
  * not just a hidden link (DECISIONS.md's 2026-09-22 RBAC note).
  */

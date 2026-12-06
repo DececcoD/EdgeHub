@@ -4,6 +4,7 @@ import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { createBet, listBets } from "@/lib/mock/user-data";
 import { apiError, parseBody } from "@/lib/api/error";
 import { createBetSchema } from "@/lib/api/schemas";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function GET() {
   const session = await getSessionOrDemo();
@@ -11,6 +12,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   const session = await getSessionOrDemo();
   const entitlements = getEntitlements(session.plan);
   const existing = listBets(session.userId);

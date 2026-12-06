@@ -169,3 +169,43 @@ Nothing else needs undoing: the web app doesn't import this client (only `npm ru
 
 - **2026-12-06**: added; committed with founder approval (not pushed).
 
+---
+
+# Revert log - deployment safety quick wins (sprint stage 5, 2026-12-06)
+
+Code and configuration only: no database change.
+
+## Restore point
+
+Git tag `pre-deployment-safety` = `5ac5e62` (the commit before this change).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Demo-admin opt-in (`DEMO_ADMIN_ENABLED`) | `lib/auth/user-store.ts` (+ test), `playwright.config.ts`, `e2e/admin.spec.ts` (comment), `.env.example`, `README.md`; local `.env` gained `DEMO_ADMIN_ENABLED="true"` (not in git) |
+| Rate limiting | `lib/security/rate-limit.ts` (+ test); `app/api/auth/{login,signup}/route.ts`; every write route under `app/api/v1` (2-line `enforceRateLimit` guard at the top of each handler; parameterless handlers gained `request: Request`) |
+| `/predictions` protected | `middleware.ts`, `lib/security/route-protection.test.ts` (new) |
+| No invented venue | `lib/types.ts` (`venue: string \| null`), `lib/db/queries.ts` (+ test in `queries.lines.test.ts`), `components/ui/live-game.tsx`, `app/(app)/analyzer/[outcomeId]/page.tsx` |
+| Dead Pause button, corrected copy | `app/(app)/account/page.tsx`, `app/(public)/responsible-use/page.tsx` |
+
+## Rollback
+
+All at once:
+
+```sh
+git revert --no-commit <stage-5 commit>
+npm run build   # then restart `npm run start`
+```
+
+The local `.env` line can stay: it is ignored by the old code.
+
+Partial rollbacks without a revert:
+- **Demo account admin regardless of setting:** set `DEMO_ADMIN_ENABLED="true"` wherever needed. The code doesn't need to change.
+- **Rate limits too tight:** raise the numbers in `RATE_LIMITS` in `lib/security/rate-limit.ts`.
+- **Wrong client IP behind a proxy:** set or clear `TRUSTED_CLIENT_IP_HEADER`. With it empty, behaviour is as before, plus the route-wide ceiling.
+
+## Change log
+
+- **2026-12-06**: added; committed with founder approval (not pushed).
+

@@ -26,6 +26,11 @@ export default defineConfig({
     command: "npm run build && npm run start",
     url: "http://localhost:3000/api/health",
     reuseExistingServer: true,
-    timeout: 180_000
+    timeout: 180_000,
+    // Demo-admin is off unless explicitly enabled (lib/auth/user-store.ts,
+    // deployment safety). The e2e server is local, and admin.spec.ts checks
+    // the demo account reaches /admin, so enable it for this server only.
+    // Merged over the inherited environment, not a replacement for it.
+    env: { DEMO_ADMIN_ENABLED: "true" }
   }
 });

@@ -114,9 +114,10 @@ function buildEventSummary(marketRow: { event: any }): EventSummary {
     homeScore: event.homeScore ?? null,
     awayScore: event.awayScore ?? null,
     // Real venue name from the live-scores feed when ESPN has reported this
-    // game (it does from schedule time on); otherwise the same placeholder
-    // heuristic the mock layer uses - Venue rows still aren't seeded.
-    venue: (liveScoresEnabled() ? event.liveState?.venueName : null) ?? `${home.city} Arena`,
+    // game (it does from schedule time on); otherwise null and the UI shows
+    // no venue. It used to fall back to a made-up "${city} Arena", which
+    // presented invented data as real (audit §7 #13). Venue rows aren't seeded.
+    venue: (liveScoresEnabled() ? event.liveState?.venueName : null) ?? null,
     isOutdoor: leagueKey === "nfl" || leagueKey === "mlb",
     live
   };

@@ -10,18 +10,14 @@ import { getUserByEmail } from "@/lib/auth/user-store";
 import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS } from "@/lib/auth/session";
 import { apiError, parseBody } from "@/lib/api/error";
 import { loginSchema } from "@/lib/api/schemas";
-import { checkRateLimit, getClientKey } from "@/lib/security/rate-limit";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function POST(request: Request) {
   // No password means the only real risk here is a scripted loop probing
   // which emails exist via the 404 - rate limiting is the actual defense
   // this route has, not a defense-in-depth extra.
-  const rateLimit = checkRateLimit(`login:${getClientKey(request)}`, { limit: 10, windowSeconds: 60 });
-  if (!rateLimit.allowed) {
-    const res = apiError("RATE_LIMITED", "Too many login attempts - try again shortly.", 429, { retryable: true });
-    res.headers.set("Retry-After", String(rateLimit.retryAfterSeconds));
-    return res;
-  }
+  const limited = enforceRateLimit(request, "login");
+  if (limited) return limited;
 
   const parsed = await parseBody(request, loginSchema);
   if (!parsed.ok) return parsed.response;

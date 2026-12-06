@@ -13,11 +13,14 @@ import { updatePlan as updateRealPlan } from "@/lib/db/user-profile";
 import { apiError, parseBody } from "@/lib/api/error";
 import { updatePlanSchema } from "@/lib/api/schemas";
 import type { Plan } from "@/lib/types";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 const IS_CLERK = process.env.AUTH_PROVIDER === "clerk";
 const IS_STRIPE = process.env.BILLING_PROVIDER === "stripe";
 
 export async function PATCH(request: Request) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   if (IS_STRIPE) {
     return apiError(
       "FORBIDDEN",

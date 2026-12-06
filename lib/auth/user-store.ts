@@ -43,7 +43,7 @@ export function createUser(email: string, plan: Plan = "free"): StoredUser {
     userId: id,
     email,
     plan,
-    role: "user", // never self-service - only ensureDemoUser() below grants admin in mock mode
+    role: "user", // never self-service - only ensureDemoUser() below grants admin in mock mode, and only when DEMO_ADMIN_ENABLED="true"
     preferences: { ...DEFAULT_PREFERENCES },
     createdAt: new Date().toISOString()
   };
@@ -86,12 +86,26 @@ export function updatePlan(id: string, plan: Plan): StoredUser | null {
 
 export const DEMO_USER_EMAIL = "demo@edgehub.app";
 
+/**
+ * Deployment safety (audit §7 #4): the demo account is shared by every
+ * visitor in mock auth mode, so making it admin on a reachable site would
+ * hand /admin (provider health, audit log, everyone's shared demo data) to
+ * anyone. Admin for the demo account is therefore opt-in, for local
+ * development only: DEMO_ADMIN_ENABLED="true" must be set explicitly.
+ * Absent or anything else -> the demo account is an ordinary user. Never set
+ * it on a deployed site.
+ */
+export function demoAdminEnabled(): boolean {
+  return process.env.DEMO_ADMIN_ENABLED === "true";
+}
+
 export function ensureDemoUser(): StoredUser {
   const existing = getUserByEmail(DEMO_USER_EMAIL);
-  if (existing) return existing;
+  const user = existing ?? createUser(DEMO_USER_EMAIL, "pro");
+  // Re-evaluated on every call (not just at creation) so the role always follows the current setting.
+  user.role = demoAdminEnabled() ? "admin" : "user";
+  if (existing) return user;
 
-  const user = createUser(DEMO_USER_EMAIL, "pro");
-  user.role = "admin"; // the one mock-mode exception - keeps the demo account able to view /admin, exactly like before this existed
   updatePreferences(user.userId, {
     favoriteLeagues: ["nfl", "nba"],
     favoriteBooks: ["fanduel", "draftkings"],

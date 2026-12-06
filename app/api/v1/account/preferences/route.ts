@@ -4,10 +4,13 @@ import { updatePreferences as updateMockPreferences } from "@/lib/auth/user-stor
 import { updatePreferences as updateRealPreferences } from "@/lib/db/user-profile";
 import { apiError, parseBody } from "@/lib/api/error";
 import { updatePreferencesSchema } from "@/lib/api/schemas";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 const IS_CLERK = process.env.AUTH_PROVIDER === "clerk";
 
 export async function PATCH(request: Request) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   const session = await getSessionOrDemo();
   const parsed = await parseBody(request, updatePreferencesSchema);
   if (!parsed.ok) return parsed.response;

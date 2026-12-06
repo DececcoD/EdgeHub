@@ -27,7 +27,8 @@ export interface EventSummary {
    * lib/tracker/settlement.ts to auto-settle moneyline bets. */
   homeScore: number | null;
   awayScore: number | null;
-  venue: string;
+  /** Real venue name, or null when no source has reported one - never a made-up placeholder in real mode (audit M02 / §7 #13). */
+  venue: string | null;
   isOutdoor: boolean;
   /** In-game / final state from the live-scores feed (lib/live/live-scores.ts).
    * Absent when there's no feed data for this event or SHOW_LIVE_SCORES=false. */

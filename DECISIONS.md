@@ -201,3 +201,34 @@ Approved by the founder as stage 4 of the "Trustworthy Numbers, Durable Data" sp
 
 **Not changed here:** scheduling (still manual), and opening the circuit breaker immediately on `OUT_OF_USAGE_CREDITS`. The breaker currently opens after 3 failed runs.
 
+## Engineering decision: deployment safety quick wins (sprint stage 5, 2026-12-06)
+
+Approved by the founder as stage 5 of the "Trustworthy Numbers, Durable Data" sprint. Scope is audit backlog #5, covering security findings §7 #4, #5, #11 and #13. Nothing is deployed. These changes make a future dev deployment safe by default.
+
+1. **Demo-admin is off unless explicitly enabled (§7 #4).** In mock auth mode every visitor shares the demo account, which used to always be admin. On any reachable site that would hand `/admin` (provider health, audit log, shared demo data) to anyone.
+   - The demo account is now admin only when `DEMO_ADMIN_ENABLED="true"` (`lib/auth/user-store.ts`). Unset or any other value makes it an ordinary user.
+   - The founder's local `.env` sets it, so localhost behaves as before. `playwright.config.ts` sets it for the e2e server only.
+   - `.env.example` defaults it to `"false"` with a warning.
+   - An opt-in setting was chosen over detecting "local", because the app runs as a production build both locally and when deployed.
+2. **Rate limiting uses a client IP that can't be forged, and covers every write API (§7 #5).** `lib/security/rate-limit.ts`:
+   - **Trusted header.** `TRUSTED_CLIENT_IP_HEADER` names the one header the deployment's proxy sets (`cf-connecting-ip` behind Cloudflare). When it's set, `X-Forwarded-For` is ignored, and a request missing the header falls into one shared bucket. Unset (local), the first `X-Forwarded-For` value is used as before. Next only fills that header when the client didn't send one, so it can be forged.
+   - **Route-wide ceiling.** Every limited route also has one, as a backstop against forged IPs. The per-client limit is checked first and only allowed requests count toward the ceiling, so one client can't lock everyone else out.
+   - **Coverage.** `enforceRateLimit()` is the first statement of every POST/PUT/PATCH/DELETE handler under `app/api/v1` and `app/api/auth`, except logout. Limits, per client then route-wide, per minute:
+     - login: 10 / 300
+     - signup: 10 / 300
+     - `/explain`: 20 / 300
+     - every other write: 60 / 1,200
+   - **Guard test.** A test fails if a write handler is added without a limit.
+   - **Still in-process, as before.** A multi-instance deployment needs a shared store, which is a stated boundary.
+   - Webhooks are not limited: their signatures are verified, and a 429 would make Stripe and Clerk retry and delay real events.
+3. **`/predictions` is protected (§7 #11).** It was missing from the middleware route list, so in Clerk mode signed-out visitors got a server error instead of a sign-in redirect. A test now checks that every `app/(app)` section is in the list.
+4. **No made-up data in real mode (§7 #13):**
+   - **Venue.** When no source has reported a venue, real mode returns `venue: null` and the UI omits it, instead of inventing "`<city>` Arena". Mock mode keeps its placeholder; all mock data is synthetic and labelled as demo data.
+   - **Pause button.** The "Pause my account" button had no click handler. It is removed rather than built, because account pause belongs to the responsible-gambling work (audit backlog #6, M15.04).
+   - **Copy.** The account page and `/responsible-use` no longer promise account pause or deletion, which don't exist yet. They now point to the alert-level pause, which does.
+
+**Not changed:**
+- The `isOutdoor` flag is still a league heuristic (NFL and MLB are treated as outdoor, including domed stadiums).
+- The CSP still allows `'unsafe-inline'` (§7 #12, to revisit after the Next.js upgrade).
+- Mock auth must still never face the public. A deployed dev site needs Clerk or Cloudflare Access in front of it: an open founder decision.
+

@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 import { simulateMarketTick } from "@/lib/data-source";
 import { apiError } from "@/lib/api/error";
 import { realtimeBus } from "@/lib/realtime/bus";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
-export async function POST() {
+export async function POST(request: Request) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   try {
     const result = await simulateMarketTick();
     // Alert evaluation reacts to this publish server-wide, via

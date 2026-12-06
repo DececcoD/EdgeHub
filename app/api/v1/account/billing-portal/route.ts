@@ -6,8 +6,11 @@ import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { createPortalSession } from "@/lib/billing/checkout";
 import { apiError } from "@/lib/api/error";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
-export async function POST() {
+export async function POST(request: Request) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   if (process.env.BILLING_PROVIDER !== "stripe") {
     return apiError("NOT_FOUND", "Real billing is not enabled.", 404);
   }

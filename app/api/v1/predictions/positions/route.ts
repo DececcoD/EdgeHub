@@ -3,6 +3,7 @@ import { getSessionOrDemo } from "@/lib/auth/session";
 import { createPredictionPosition, listPredictionPositions } from "@/lib/mock/user-data";
 import { parseBody } from "@/lib/api/error";
 import { createPredictionPositionSchema } from "@/lib/api/schemas";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function GET() {
   const session = await getSessionOrDemo();
@@ -10,6 +11,8 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   const session = await getSessionOrDemo();
   const parsed = await parseBody(request, createPredictionPositionSchema);
   if (!parsed.ok) return parsed.response;

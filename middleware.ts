@@ -31,10 +31,12 @@ const IS_CLERK = process.env.AUTH_PROVIDER === "clerk";
 // Everything under (app) plus the account-scoped v1 API routes require a
 // signed-in user. Public marketing pages, auth pages, and the Clerk webhook
 // itself must stay reachable without a session.
-const isProtectedRoute = createRouteMatcher([
+// lib/security/route-protection.test.ts checks that every app/(app) page is in this list.
+const PROTECTED_ROUTE_PATTERNS = [
   "/dashboard(.*)",
   "/markets(.*)",
   "/opportunities(.*)",
+  "/predictions(.*)", // was missing: signed-out visitors got a server error instead of a sign-in redirect (audit §7 #11)
   "/analyzer(.*)",
   "/tracker(.*)",
   "/portfolio(.*)",
@@ -43,7 +45,8 @@ const isProtectedRoute = createRouteMatcher([
   "/account(.*)",
   "/admin(.*)",
   "/api/v1(.*)"
-]);
+];
+const isProtectedRoute = createRouteMatcher(PROTECTED_ROUTE_PATTERNS);
 
 // Sentry's browser SDK (instrumentation-client.ts) posts events straight
 // to their ingest API - connect-src 'self' alone would silently CSP-block

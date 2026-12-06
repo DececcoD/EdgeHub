@@ -23,15 +23,18 @@ export default async function AccountPage() {
       <Panel>
         <PanelHeader title="Responsible use" subtitle="Section 12.2 - self-set limits, no coercive copy" />
         <div className="flex flex-col gap-2 p-4 text-sm">
+          {/* A "Pause my account" button used to sit here with no click handler - it looked like it worked and did
+              nothing (audit M15.04 / §7 #13). Removed until account pause is actually built; the copy below only
+              describes controls that exist. */}
           <p className="text-paper-muted dark:text-ink-muted">
-            EdgeHub never places wagers and never guarantees an outcome. If you&apos;d like a break from alerts and
-            opportunity notifications, you can pause your account at any time - your tracker history is kept, nothing
-            is deleted.
+            EdgeHub never places wagers and never guarantees an outcome. If you&apos;d like a break from notifications,
+            you can pause any alert from the{" "}
+            <a href="/alerts" className="underline">
+              Alerts
+            </a>{" "}
+            page - your tracker history is kept, nothing is deleted. Pausing your whole account isn&apos;t available yet.
           </p>
           <div className="flex gap-2">
-            <button className="inline-flex items-center rounded-xs border border-paper-200 px-3 py-1.5 text-sm font-medium hover:bg-paper-50 dark:border-ink-800 dark:hover:bg-ink-800">
-              Pause my account
-            </button>
             <a href="/responsible-use" className="inline-flex items-center rounded-xs border border-paper-200 px-3 py-1.5 text-sm font-medium hover:bg-paper-50 dark:border-ink-800 dark:hover:bg-ink-800">
               Get help resources
             </a>

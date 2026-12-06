@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { runAutoSettlement } from "@/lib/tracker/auto-settle";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 /**
  * Runs lib/tracker/settlement.ts's confidence-gated matching against the
@@ -11,7 +12,9 @@ import { runAutoSettlement } from "@/lib/tracker/auto-settle";
  * not yet wired to the same realtime-tick path lib/alerts/evaluate.ts
  * uses, a disclosed scope choice, see DECISIONS.md item 7.
  */
-export async function POST() {
+export async function POST(request: Request) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   const session = await getSessionOrDemo();
   const result = await runAutoSettlement(session.userId);
   return NextResponse.json({ data: result });

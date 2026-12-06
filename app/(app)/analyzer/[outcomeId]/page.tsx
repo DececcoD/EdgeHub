@@ -57,7 +57,7 @@ export default async function AnalyzerDetailPage({ params }: { params: { outcome
             <p className="text-sm text-paper-muted dark:text-ink-muted">
               {outcome.label} - {market.event.live?.state === "in" ? "in progress" : market.event.status} - starts{" "}
               {new Date(market.event.startAt).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-              {" "}({market.event.venue}, {market.event.isOutdoor ? "outdoor" : "indoor"})
+              {" "}({market.event.venue ? `${market.event.venue}, ` : ""}{market.event.isOutdoor ? "outdoor" : "indoor"})
             </p>
           </div>
           <FreshnessBadge state={outcome.dataQuality === "complete" ? (outcome.bestQuote?.freshness ?? "unavailable") : outcome.dataQuality} />

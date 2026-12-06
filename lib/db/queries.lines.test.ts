@@ -154,6 +154,19 @@ describe("real read path - line equivalence", () => {
   });
 });
 
+describe("real mode never invents a venue (sprint stage 5, audit §7 #13)", () => {
+  it("venue is null, not a made-up \"<city> Arena\", when no source has reported one", async () => {
+    state.rows = [
+      market("ml", "moneyline", "current", [
+        { id: "mlh", side: "home", label: "Celtics", odds: [currentOdds("fanduel", -150, null), currentOdds("betmgm", -145, null)] },
+        { id: "mla", side: "away", label: "Knicks", odds: [currentOdds("fanduel", +130, null), currentOdds("betmgm", +125, null)] }
+      ])
+    ];
+    const [view] = await getAllMarketViewsWithScores();
+    expect(view!.event.venue).toBeNull();
+  });
+});
+
 describe("mock store follows the same identity rules as real mode", () => {
   const views = mock.listMarkets();
 

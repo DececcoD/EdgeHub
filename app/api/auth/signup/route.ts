@@ -8,15 +8,11 @@ import { createUser, updatePreferences } from "@/lib/auth/user-store";
 import { SESSION_COOKIE, SESSION_COOKIE_OPTIONS } from "@/lib/auth/session";
 import { apiError, parseBody } from "@/lib/api/error";
 import { signupSchema } from "@/lib/api/schemas";
-import { checkRateLimit, getClientKey } from "@/lib/security/rate-limit";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function POST(request: Request) {
-  const rateLimit = checkRateLimit(`signup:${getClientKey(request)}`, { limit: 10, windowSeconds: 60 });
-  if (!rateLimit.allowed) {
-    const res = apiError("RATE_LIMITED", "Too many signup attempts - try again shortly.", 429, { retryable: true });
-    res.headers.set("Retry-After", String(rateLimit.retryAfterSeconds));
-    return res;
-  }
+  const limited = enforceRateLimit(request, "signup");
+  if (limited) return limited;
 
   const parsed = await parseBody(request, signupSchema);
   if (!parsed.ok) return parsed.response;

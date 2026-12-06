@@ -4,8 +4,11 @@ import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { getAiUsageToday, incrementAiUsage } from "@/lib/mock/user-data";
 import { explainOutcome } from "@/lib/ai/explain";
 import { apiError } from "@/lib/api/error";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
-export async function POST(_request: Request, { params }: { params: { outcomeId: string } }) {
+export async function POST(request: Request, { params }: { params: { outcomeId: string } }) {
+  const limited = enforceRateLimit(request, "explain");
+  if (limited) return limited;
   const session = await getSessionOrDemo();
   const entitlements = getEntitlements(session.plan);
   const used = getAiUsageToday(session.userId);

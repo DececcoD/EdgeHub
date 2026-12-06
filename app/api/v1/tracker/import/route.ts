@@ -5,8 +5,11 @@ import { createBet, listBets } from "@/lib/mock/user-data";
 import { validateCsv } from "@/lib/tracker/csv";
 import { parseBody } from "@/lib/api/error";
 import { importCsvSchema } from "@/lib/api/schemas";
+import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function POST(request: Request) {
+  const limited = enforceRateLimit(request, "write");
+  if (limited) return limited;
   const session = await getSessionOrDemo();
   const entitlements = getEntitlements(session.plan);
   const parsed = await parseBody(request, importCsvSchema);
