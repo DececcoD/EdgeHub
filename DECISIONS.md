@@ -330,3 +330,15 @@ No product regressions were found. Three gaps in the test setup were found and c
 
 **Not changed.** No application code and no schema.
 
+## Engineering decision: updated traceability matrix and scorecard (sprint stage 9, 2026-12-06)
+
+`AUDIT_UPDATE_2026-12-06.md` re-scores the 2026-12-05 audit after the sprint.
+
+**Scoring rule:** the same one the audit used. A row becomes Verified only if every acceptance criterion in the requirements document is met and there is test or live evidence. Work done on a row is not enough. So rows whose sprint-related gap closed but which still have another gap stay Partial, for example M12.02 (amount wagered and losses not displayed) and M10.05 (no paper-trading journal).
+
+**Result:**
+- Verified: 3/60 → 5/60 overall; 2/19 → 4/19 for P0. The new ones are M03.01 and M12.01.
+- Security findings: 7 of the 14 fixed, 1 partly fixed.
+
+This is a documentation-only stage: no code change.
+
