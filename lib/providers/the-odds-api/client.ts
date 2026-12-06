@@ -3,8 +3,13 @@
  * our canonical shapes here (see normalize.ts) and no persistence (see
  * ../../ingest/pipeline.ts). Section 7.3: "Fetch provider payload with
  * request ID, quota headers, and observed_at."
+ *
+ * Every request goes through ./http.ts requestJson(): per-request timeout,
+ * bounded retry with backoff on timeouts/network errors/5xx/429, and an
+ * OddsApiError (never a raw fetch error) when it gives up.
  */
-import { OddsApiError, type QuotaInfo, type RawEvent, type RawScoreEvent, type RawSport } from "./types";
+import type { QuotaInfo, RawEvent, RawScoreEvent, RawSport } from "./types";
+import { requestJson } from "./http";
 import { LEAGUE_TO_SPORT_KEY, MARKET_TYPE_TO_KEY, SPORTSBOOK_TO_BOOKMAKER_KEY } from "./mappings";
 import type { LeagueKey, MarketType, SportsbookKey } from "../../types";
 
@@ -15,6 +20,8 @@ export interface FetchedOdds {
   quota: QuotaInfo;
   requestId: string;
   observedAt: Date;
+  /** Requests made, including retries (1 = first try succeeded). */
+  attempts: number;
 }
 
 function requireApiKey(): string {
@@ -27,15 +34,6 @@ function requireApiKey(): string {
   return key;
 }
 
-function parseQuota(headers: Headers): QuotaInfo {
-  const toIntOrNull = (v: string | null) => (v === null ? null : Number.parseInt(v, 10));
-  return {
-    remaining: toIntOrNull(headers.get("x-requests-remaining")),
-    used: toIntOrNull(headers.get("x-requests-used")),
-    lastCost: toIntOrNull(headers.get("x-requests-last"))
-  };
-}
-
 /** Our own correlation ID for internal tracing - the provider's API does not echo one back. */
 function newRequestId(): string {
   return `req_${crypto.randomUUID()}`;
@@ -43,13 +41,10 @@ function newRequestId(): string {
 
 export async function fetchSports(): Promise<{ sports: RawSport[]; quota: QuotaInfo }> {
   const baseUrl = process.env.ODDS_PROVIDER_BASE_URL || DEFAULT_BASE_URL;
-  const url = `${baseUrl}/sports/?apiKey=${requireApiKey()}`;
-  const response = await fetch(url);
-  const quota = parseQuota(response.headers);
-  if (!response.ok) {
-    throw new OddsApiError(`Failed to fetch sports list: ${response.status}`, response.status, quota);
-  }
-  return { sports: await response.json(), quota };
+  const url = new URL(`${baseUrl}/sports/`);
+  url.searchParams.set("apiKey", requireApiKey());
+  const { body, quota } = await requestJson<RawSport[]>(url, "Failed to fetch sports list");
+  return { sports: body, quota };
 }
 
 export interface FetchOddsParams {
@@ -79,17 +74,9 @@ export async function fetchOdds(params: FetchOddsParams): Promise<FetchedOdds> {
   url.searchParams.set("dateFormat", "iso");
 
   const requestId = newRequestId();
-  const response = await fetch(url.toString());
-  const observedAt = new Date();
-  const quota = parseQuota(response.headers);
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new OddsApiError(`Failed to fetch odds for ${params.league} (${sportKey}): ${response.status} ${body}`, response.status, quota);
-  }
-
-  const events = (await response.json()) as RawEvent[];
-  return { events, quota, requestId, observedAt };
+  const { body, quota, attempts } = await requestJson<RawEvent[]>(url, `Failed to fetch odds for ${params.league} (${sportKey})`);
+  const observedAt = new Date(); // when the successful response arrived, after any retries
+  return { events: body, quota, requestId, observedAt, attempts };
 }
 
 export interface FetchScoresResult {
@@ -113,14 +100,6 @@ export async function fetchScores(league: LeagueKey, daysFrom = 3): Promise<Fetc
   url.searchParams.set("daysFrom", String(daysFrom));
   url.searchParams.set("dateFormat", "iso");
 
-  const response = await fetch(url.toString());
-  const quota = parseQuota(response.headers);
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new OddsApiError(`Failed to fetch scores for ${league} (${sportKey}): ${response.status} ${body}`, response.status, quota);
-  }
-
-  const events = (await response.json()) as RawScoreEvent[];
-  return { events, quota };
+  const { body, quota } = await requestJson<RawScoreEvent[]>(url, `Failed to fetch scores for ${league} (${sportKey})`);
+  return { events: body, quota };
 }

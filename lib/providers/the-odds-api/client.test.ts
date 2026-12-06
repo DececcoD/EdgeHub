@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchOdds } from "./client";
+import { fetchOdds, fetchScores, fetchSports } from "./client";
 import { OddsApiError } from "./types";
 
 const originalFetch = global.fetch;
@@ -81,5 +81,62 @@ describe("fetchOdds", () => {
     const result = await fetchOdds({ league: "mlb", markets: ["total"], sportsbooks: ["draftkings"] });
     expect(result.observedAt.getTime()).toBeGreaterThanOrEqual(before);
     expect(result.observedAt.getTime()).toBeLessThanOrEqual(Date.now());
+  });
+});
+
+describe("request hardening applies to every endpoint (stage 4)", () => {
+  function sequence(...statuses: number[]) {
+    const fn = vi.fn();
+    for (const status of statuses) {
+      fn.mockResolvedValueOnce({
+        ok: status === 200,
+        status,
+        headers: new Headers({ "x-requests-remaining": "100" }),
+        json: async () => [],
+        text: async () => "{}"
+      });
+    }
+    global.fetch = fn as unknown as typeof fetch;
+    return fn;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("fetchOdds retries a transient 503 and reports the attempt count", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const fn = sequence(503, 200);
+    const pending = fetchOdds({ league: "nba", markets: ["moneyline"], sportsbooks: ["fanduel"] });
+    await vi.advanceTimersByTimeAsync(2_000);
+    const result = await pending;
+    expect(result.attempts).toBe(2);
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(fn.mock.calls[0]![1].signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fetchOdds does not retry a 401 (bad key / out of credits)", async () => {
+    const fn = sequence(401, 200);
+    const err = await fetchOdds({ league: "nba", markets: ["moneyline"], sportsbooks: ["fanduel"] }).catch((e) => e);
+    expect(err).toBeInstanceOf(OddsApiError);
+    expect(err.attempts).toBe(1);
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("fetchScores and fetchSports use the same timeout and retry", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    const scores = sequence(500, 200);
+    const pendingScores = fetchScores("nfl");
+    await vi.advanceTimersByTimeAsync(2_000);
+    await pendingScores;
+    expect(scores).toHaveBeenCalledTimes(2);
+    expect(scores.mock.calls[0]![1].signal).toBeInstanceOf(AbortSignal);
+
+    const sports = sequence(502, 200);
+    const pendingSports = fetchSports();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await pendingSports;
+    expect(sports).toHaveBeenCalledTimes(2);
+    expect(new URL(sports.mock.calls[0]![0]).searchParams.get("apiKey")).toBe("test_key_123");
   });
 });

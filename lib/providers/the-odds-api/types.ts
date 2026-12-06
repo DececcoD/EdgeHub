@@ -69,13 +69,37 @@ export interface QuotaInfo {
   lastCost: number | null;
 }
 
+/** How a request to the provider failed - see ./http.ts for which kinds are retried. */
+export type OddsApiFailureKind = "http" | "timeout" | "network";
+
+export interface OddsApiErrorDetails {
+  kind?: OddsApiFailureKind;
+  /** The provider's own `error_code` from its JSON error body, e.g. "INVALID_KEY", "OUT_OF_USAGE_CREDITS". */
+  errorCode?: string | null;
+  /** Seconds, from a Retry-After header when the provider sends one. */
+  retryAfterSeconds?: number | null;
+  /** How many requests were made before giving up (1 = no retry). */
+  attempts?: number;
+}
+
 export class OddsApiError extends Error {
+  readonly kind: OddsApiFailureKind;
+  readonly errorCode: string | null;
+  readonly retryAfterSeconds: number | null;
+  readonly attempts: number;
+
   constructor(
     message: string,
+    /** HTTP status; 0 when no response arrived (timeout or network failure). */
     public readonly status: number,
-    public readonly quota: QuotaInfo
+    public readonly quota: QuotaInfo,
+    details: OddsApiErrorDetails = {}
   ) {
     super(message);
     this.name = "OddsApiError";
+    this.kind = details.kind ?? "http";
+    this.errorCode = details.errorCode ?? null;
+    this.retryAfterSeconds = details.retryAfterSeconds ?? null;
+    this.attempts = details.attempts ?? 1;
   }
 }

@@ -130,4 +130,42 @@ Run `docker exec -i edgehub-db-1 psql -U edgehub -d edgehub < scripts/validate-l
 
 ## Change log
 
-- **2026-12-05**: line identity added and history migrated (uncommitted at time of writing, pending founder approval).
+- **2026-12-05**: line identity added and history migrated.
+- **2026-12-06**: committed as `b531590` with founder approval (not pushed).
+
+---
+
+# Revert log - Odds API timeout, retry and 429 handling (sprint stage 4, 2026-12-06)
+
+Code only: no database, schema or data change, and no new configuration.
+
+## Restore point
+
+Git tag `pre-odds-api-hardening` = `b531590` (the commit before this change).
+
+## What changed
+
+| File | Change |
+|---|---|
+| `lib/providers/the-odds-api/http.ts` (new) | `requestJson()`: 20 s timeout per attempt, up to 3 attempts, backoff on timeouts, network errors, 5xx and 429; never retries other 4xx or `OUT_OF_USAGE_CREDITS` / key errors; redacts the API key |
+| `lib/providers/the-odds-api/client.ts` | `fetchOdds`, `fetchScores` and `fetchSports` call `requestJson()` instead of bare `fetch()`; `fetchOdds` also returns `attempts` |
+| `lib/providers/the-odds-api/types.ts` | `OddsApiError` gains `kind`, `errorCode`, `retryAfterSeconds` and `attempts` (constructor stays backward compatible) |
+| `lib/providers/the-odds-api/http.test.ts` (new), `client.test.ts` | Tests |
+
+## Rollback
+
+```sh
+git revert --no-commit <stage-4 commit>
+# or, without a commit:
+git checkout pre-odds-api-hardening -- lib/providers/the-odds-api/client.ts lib/providers/the-odds-api/types.ts lib/providers/the-odds-api/client.test.ts
+rm lib/providers/the-odds-api/http.ts lib/providers/the-odds-api/http.test.ts
+```
+
+Nothing else needs undoing: the web app doesn't import this client (only `npm run ingest` / `ingest:results` do), so no rebuild or restart is needed, and there is no data to restore.
+
+**Tuning without a revert:** the limits are `DEFAULT_RETRY_POLICY` in `http.ts`. Setting `maxAttempts: 1` turns retries off while keeping the timeout.
+
+## Change log
+
+- **2026-12-06**: added; committed with founder approval (not pushed).
+

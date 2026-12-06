@@ -181,3 +181,23 @@ Approved by the founder as Stage 1 of the "Trustworthy Numbers, Durable Data" sp
 **Known limits.**
 - The Odds API's standard markets give one line per book, so alternate lines aren't ingested yet; the identity model supports them.
 - Settlement of tracked spread/total bets still needs the bet's own line, which the tracker doesn't store (`lib/tracker/settlement.ts`). That is unchanged and is part of backlog item #2.
+
+## Engineering decision: Odds API timeout, retry and rate-limit handling (sprint stage 4, 2026-12-06)
+
+Approved by the founder as stage 4 of the "Trustworthy Numbers, Durable Data" sprint. Audit finding #6: the client called a bare `fetch()` with no timeout or retry, so one hung connection stalled a whole ingestion run, and a single transient 502 or 429 counted as a full failure toward the circuit breaker.
+
+**Decision.** Every Odds API request goes through `lib/providers/the-odds-api/http.ts` `requestJson()`:
+1. **Timeout:** 20 seconds per attempt, covering the response body.
+2. **Retried:** timeouts, network errors, HTTP 5xx and HTTP 429. That's 3 attempts in all, with exponential backoff and up to 250 ms of jitter:
+   - 1 s then 2 s for 5xx, timeouts and network errors;
+   - 2 s then 4 s for a 429, per the provider's advice to retry "after a couple of seconds";
+   - a `Retry-After` header is honoured if sent. If it asks for more than 30 seconds, the request fails at once rather than blocking the run.
+3. **Never retried:** every other 4xx, plus the provider codes `OUT_OF_USAGE_CREDITS`, `INVALID_KEY`, `MISSING_KEY` and `DEACTIVATED_KEY` whatever the status. A retry can't fix these and could cost credits. The error body format `{message, error_code, details_url}` and the 401 for a bad key were confirmed against the live API on 2026-12-06.
+4. **Errors:** always an `OddsApiError` carrying status (0 when no response), kind, provider error code, Retry-After, attempt count and the last known quota. The API key travels in the query string, so URLs are never put into errors or logs, and any network-layer message is redacted.
+5. **Logging:** each retry logs one `odds_api_retry` warning, with no URL.
+6. **Circuit breaker unchanged:** a run that succeeds after a retry counts as one success, and one that exhausts its retries counts as one failure.
+
+**Credit cost.** The provider charges per successful odds or scores call (`x-requests-last`; 3 credits for an odds call with 3 markets). It doesn't document whether a timed-out request is charged, so in the worst case a league's odds call costs up to 3 times its normal price. Errors a retry can't fix are never retried.
+
+**Not changed here:** scheduling (still manual), and opening the circuit breaker immediately on `OUT_OF_USAGE_CREDITS`. The breaker currently opens after 3 failed runs.
+
