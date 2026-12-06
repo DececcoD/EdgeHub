@@ -151,3 +151,33 @@ Founder's decision, given that: **scope is all three tiers as already built** (a
 What users see: an in-progress / final score line on Markets, Opportunities and Dashboard rows, and a game card (score, period/clock, venue, stat leaders) on the Analyzer detail page, each labelled "Live scores: ESPN" with an "updated X ago" time. An in-progress game whose data is more than 5 minutes old is shown as "Live (delayed)", never as current. Real ESPN venue names replace the old `"<city> Arena"` placeholder. Pre-game ESPN data is not shown.
 
 If ESPN objects, or a licensed feed is adopted: set `SHOW_LIVE_SCORES=false` (immediate, no deploy - removes scores, attribution and ESPN venue names from every page and API response), then follow `REVERT_LOG.md` to remove the integration from the code if wanted. Options to properly clear this item later: counsel review of ESPN use, or a licensed live-scores feed behind the same adapter shape.
+
+## Engineering decision: market line identity (audit M03.01, 2026-12-05)
+
+Approved by the founder as Stage 1 of the "Trustworthy Numbers, Durable Data" sprint. This is an architecture decision, not a founder/business item, so it is not in the table above.
+
+**Problem (audit finding).** Every spread and total line for an event shared one market (`lineKey = "current"` in `lib/ingest/identity.ts`). `buildMarketView` in `lib/db/queries.ts` then de-vigged, averaged and picked a "best price" across books quoting *different* lines, for example FanDuel's Celtics -3.5 against DraftKings' Celtics -4.5. That produced false best prices, edges and EVs. Measured in the live database on 2026-12-05 before the fix: 42/118 spread and 60/118 total outcomes mixed lines in their current quotes (62 and 76 across full history).
+
+**Decision.**
+1. **A spread or total market is exactly one line.** The identity rules live in one shared module, `lib/markets/lines.ts`, used by ingestion, the real read path, the mock store and the migration:
+   - Spreads are keyed by the home team's line: `home:-3.5`. The away quote at +3.5 lands in the same market, so both sides of a line are always together.
+   - Totals are keyed by the number: `total:220.5`.
+   - Moneyline keeps `current`, unchanged, so existing moneyline markets needed no migration.
+   - Lines are rounded to 2 decimals, matching `odds_snapshots.point`, and -0 is normalised to 0.
+   - Alternate lines automatically become separate markets.
+2. **One shared calculation for both data modes.** `lib/markets/outcome-views.ts` replaces the copies that used to exist in `lib/mock/store.ts` and `lib/db/queries.ts`. Within a market:
+   - A quote whose point isn't the market's line is dropped.
+   - A book counts toward consensus only if it quotes *every* required side, all fresh.
+   - A market missing an opposing side gets no consensus, so it has no edge and no EV, is never "complete", and is never ranked.
+3. **Superseded lines.** When a book moves from -3.5 to -4, its last -3.5 quote remains in `current_odds` but is no longer offered. `activeQuoteKeys` keeps only each book's most recent fetch per event and market type. A line no book currently offers is hidden from listings and rankings. It still resolves by ID, so old analyzer links show "unavailable" rather than a 404.
+4. **Quotes that can't be placed are refused, never guessed.** For example, a spread with no point: ingestion skips it and records a warning in the run.
+5. **History is preserved.** `npm run db:migrate-lines` (`lib/markets/line-migration.ts`) regrouped the 9,252 existing spread/total snapshots into 276 line markets. No snapshot was deleted or altered except its `marketId`/`outcomeId`; a content fingerprint of all 13,878 snapshots was identical before and after. The 118 old mixed-line markets are kept, because 4,670 opportunity and 2,335 consensus snapshot rows of history point at them. They were renamed `legacy-mixed-lines` and set to `suspended`. The full move list is in the audit file next to the backups. Rollback is in `REVERT_LOG.md`.
+
+**Visible effects.**
+- Spread and total outcomes are labelled with their line, for example "Boston Celtics -3.5" (previously "Boston Celtics (spread)").
+- When books disagree on the number, a game can list more than one spread or total line. A line only one book offers is shown but not ranked.
+- Mock mode is unchanged: identical outcomes, prices, edges, scores and rankings, verified by hashing every mock market before and after.
+
+**Known limits.**
+- The Odds API's standard markets give one line per book, so alternate lines aren't ingested yet; the identity model supports them.
+- Settlement of tracked spread/total bets still needs the bet's own line, which the tracker doesn't store (`lib/tracker/settlement.ts`). That is unchanged and is part of backlog item #2.

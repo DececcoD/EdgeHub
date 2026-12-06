@@ -77,3 +77,57 @@ To inspect the old code without changing `main`, use `git checkout pre-espn-scri
 
 - **2026-12-05**: Integration added in the three commits above. Item 9 is recorded as a founder decision to show ESPN data to users; it is not a licensing clearance.
 - **2026-12-05, later**: Pre-game "Scheduled · venue" display, season leaders on the game card, a 60-second auto-refresh while a game is live, and the Dashboard's "Upcoming starts" panel now built from all markets. All of this is display-layer code, so it's covered by option 1 (kill switch) and option 2 (reverting the display commit plus this one, newest first).
+
+---
+
+# Revert log - market line identity (audit M03.01, 2026-12-05)
+
+Separate from the ESPN integration above. This change gives every spread/total line its own market and regroups historical odds into those markets (DECISIONS.md, "Engineering decision: market line identity").
+
+## Restore points
+
+- **Git tag `pre-line-equivalence` = commit `6764a58`**, the code before this change. The change itself was not committed when this entry was written; add its commit hash here once it is.
+- **Database backups** in `C:\Users\decec\Desktop\EdgeHub-backups\` (outside the repo, pg_dump custom format):
+  - `edgehub-pre-line-equivalence-20261205-2315.dump`: SHA-256 `92b78a48…6a37`, taken before any work started; test-restored with identical row counts.
+  - `edgehub-pre-line-migration-apply-20261205-2320.dump`: SHA-256 `c831fbe4…2816`, taken immediately before the migration ran on the live database. **Use this one for a full restore.**
+- **Audit file** `line-migration-audit-20261205.json` (same folder): every moved snapshot with its old and new market and outcome IDs.
+
+## What changed
+
+| Area | Change |
+|---|---|
+| Code | New `scripts/validate-line-identity.sql`, `lib/markets/lines.ts`, `lib/markets/outcome-views.ts`, `lib/markets/line-migration.ts`, `scripts/migrate-line-markets.ts` (`npm run db:migrate-lines`); edits to `lib/ingest/identity.ts`, `lib/ingest/pipeline.ts`, `lib/db/queries.ts`, `lib/mock/store.ts`, `lib/types.ts` (`MarketView.line`); tests |
+| Schema | **None.** No Prisma migration; `markets.lineKey` already existed |
+| Data (live DB, 2026-12-05 23:17 ET) | 276 line markets and 552 outcomes created. 9,252 spread/total `odds_snapshots` re-pointed (contents untouched). `current_odds` rebuilt: 624 old pointers removed, 1,078 created. 118 old markets renamed `lineKey='legacy-mixed-lines'`, `status='suspended'`. Nothing in `opportunity_snapshots` or `consensus_snapshots` changed |
+
+## Rollback options
+
+### A. Undo the data and keep any odds ingested since (tested)
+
+Revert the code first. Old code would mis-read line markets, so never run old code on migrated data.
+
+```sh
+git revert --no-commit <line-equivalence commit>   # or: git checkout pre-line-equivalence -- <changed files>
+npm run db:migrate-lines -- --rollback --delete-derived   # run BEFORE reverting scripts/ and lib/markets/, or from a checkout that still has them
+```
+
+`--rollback` moves every spread/total snapshot back into the event's single market (including snapshots ingested after the migration), rebuilds `current_odds` there, removes the now-empty line markets, and restores the legacy markets to `lineKey='current'`, `status='open'`. `--delete-derived` removes `opportunity_snapshots`/`consensus_snapshots` created for line markets after the migration. Those are recomputed on every ingestion run; without the flag, the line markets they reference are kept and suspended instead of deleted.
+
+*Verified (scratch copy `edgehub_linecheck`):* migrate, then roll back. All 10 validation checks were byte-for-byte identical to the pre-migration output, including the snapshot content fingerprint and the current-odds pointers.
+
+### B. Full database restore (exact, but loses everything written after 23:16 ET on 2026-12-05)
+
+```sh
+docker cp "C:/Users/decec/Desktop/EdgeHub-backups/edgehub-pre-line-migration-apply-20261205-2320.dump" edgehub-db-1:/tmp/restore.dump
+docker exec edgehub-db-1 pg_restore -U edgehub -d edgehub --clean --if-exists --no-owner /tmp/restore.dump
+```
+
+Stop the app and all ingestion first. Revert the code as in option A.
+
+### Validation after either option
+
+Run `docker exec -i edgehub-db-1 psql -U edgehub -d edgehub < scripts/validate-line-identity.sql` (read-only): the audit's mixed-line query, a line check on each snapshot, duplicate checks, a history fingerprint and a current-odds consistency check. After a rollback, the mixed-line counts return to their pre-fix values, which confirms the old behaviour is back.
+
+## Change log
+
+- **2026-12-05**: line identity added and history migrated (uncommitted at time of writing, pending founder approval).

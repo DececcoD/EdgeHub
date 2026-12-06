@@ -91,6 +91,9 @@ export interface MarketView {
   marketId: string;
   event: EventSummary;
   marketType: MarketType;
+  /** The market's line (lib/markets/lines.ts): the home team's spread, the
+   * total, or null for moneyline. Each spread/total market is exactly one line. */
+  line: number | null;
   period: "full_game";
   rulesVersion: string;
   outcomes: OutcomeView[];

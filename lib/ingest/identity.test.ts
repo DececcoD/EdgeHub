@@ -241,28 +241,82 @@ describe("resolveMarketAndOutcome", () => {
     fetchedAt: "2026-09-20T12:05:00Z"
   };
 
-  it("creates a market/outcome pair and is idempotent on repeated calls regardless of point movement", async () => {
+  const ok = (r: Awaited<ReturnType<typeof resolveMarketAndOutcome>>) => {
+    if (!r.ok) throw new Error(`expected ok, got: ${r.reason}`);
+    return r;
+  };
+
+  // M03.01 (2026-12-05): replaces the old "idempotent regardless of point
+  // movement" test, which asserted the bug - every line shared one market.
+  it("is idempotent: the same line ingested twice reuses one market and outcome (no duplicates)", async () => {
     const { prisma, markets, outcomes } = makeFakePrisma();
     const resolved = await resolveEvent(prisma as any, PROVIDER_ID, normalized);
-
-    const first = await resolveMarketAndOutcome(prisma as any, resolved!, quote);
-    // Line moves from -2.5 to -3 - should NOT mint a new Market/Outcome.
-    const second = await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, point: -3 });
-
+    const first = ok(await resolveMarketAndOutcome(prisma as any, resolved!, quote));
+    const second = ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, americanOdds: -115, sportsbook: "draftkings" }));
     expect(markets).toHaveLength(1);
     expect(outcomes).toHaveLength(1);
-    expect(first.marketId).toBe(second.marketId);
-    expect(first.outcomeId).toBe(second.outcomeId);
+    expect(second.marketId).toBe(first.marketId);
+    expect(second.outcomeId).toBe(first.outcomeId);
+    expect(markets[0]!.lineKey).toBe("home:-2.5");
   });
 
-  it("creates separate outcomes for home vs. away on the same market", async () => {
-    const { prisma, outcomes } = makeFakePrisma();
+  it("puts a different line (a line move or an alternate line) in its own market", async () => {
+    const { prisma, markets } = makeFakePrisma();
     const resolved = await resolveEvent(prisma as any, PROVIDER_ID, normalized);
+    const a = ok(await resolveMarketAndOutcome(prisma as any, resolved!, quote));
+    const b = ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, point: -3 }));
+    expect(b.marketId).not.toBe(a.marketId);
+    expect(markets.map((m) => m.lineKey).sort()).toEqual(["home:-2.5", "home:-3"]);
+  });
 
-    await resolveMarketAndOutcome(prisma as any, resolved!, quote);
-    await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, side: "away", point: 2.5 });
+  it("files the away side of a line in the same market as the home side (spread direction normalized to the home line)", async () => {
+    const { prisma, markets, outcomes } = makeFakePrisma();
+    const resolved = await resolveEvent(prisma as any, PROVIDER_ID, normalized);
+    const home = ok(await resolveMarketAndOutcome(prisma as any, resolved!, quote)); // home -2.5
+    const away = ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, side: "away", point: 2.5 })); // away +2.5
+    expect(away.marketId).toBe(home.marketId);
+    expect(markets).toHaveLength(1);
+    expect(outcomes.map((o) => o.label).sort()).toEqual(["Baltimore Ravens -2.5", "Buffalo Bills +2.5"]);
+  });
 
-    expect(outcomes).toHaveLength(2);
+  it("handles a positive home spread (home underdog) the same way", async () => {
+    const { prisma, markets } = makeFakePrisma();
+    const resolved = await resolveEvent(prisma as any, PROVIDER_ID, normalized);
+    const home = ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, point: 6.5 }));
+    const away = ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, side: "away", point: -6.5 }));
+    expect(away.marketId).toBe(home.marketId);
+    expect(markets[0]!.lineKey).toBe("home:+6.5");
+  });
+
+  it("keys totals by their number, and keeps different totals apart", async () => {
+    const { prisma, markets, outcomes } = makeFakePrisma();
+    const resolved = await resolveEvent(prisma as any, PROVIDER_ID, normalized);
+    const total = { ...quote, marketType: "total" as const, side: "over" as const, point: 44.5 };
+    const over = ok(await resolveMarketAndOutcome(prisma as any, resolved!, total));
+    const under = ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...total, side: "under" }));
+    const alt = ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...total, point: 45.5 }));
+    expect(under.marketId).toBe(over.marketId);
+    expect(alt.marketId).not.toBe(over.marketId);
+    expect(markets.map((m) => m.lineKey).sort()).toEqual(["total:44.5", "total:45.5"]);
+    expect(outcomes.find((o) => o.id === over.outcomeId)!.label).toBe("Over 44.5");
+  });
+
+  it("keeps moneyline on its unchanged \"current\" key", async () => {
+    const { prisma, markets } = makeFakePrisma();
+    const resolved = await resolveEvent(prisma as any, PROVIDER_ID, normalized);
+    ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, marketType: "moneyline", point: null }));
+    ok(await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, marketType: "moneyline", side: "away", point: null }));
+    expect(markets).toHaveLength(1);
+    expect(markets[0]!.lineKey).toBe("current");
+  });
+
+  it("refuses a spread or total with no line, writing nothing, instead of guessing a market", async () => {
+    const { prisma, markets, outcomes } = makeFakePrisma();
+    const resolved = await resolveEvent(prisma as any, PROVIDER_ID, normalized);
+    const r = await resolveMarketAndOutcome(prisma as any, resolved!, { ...quote, point: null });
+    expect(r.ok).toBe(false);
+    expect(markets).toHaveLength(0);
+    expect(outcomes).toHaveLength(0);
   });
 
   it("writes a real EventParticipant.id as participantId, not the Team.id - regression test for a real bug only caught by running actual Postgres", async () => {

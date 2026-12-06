@@ -10,6 +10,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 import type { NormalizedEvent, NormalizedQuote } from "../providers/the-odds-api/normalize";
+import { lineIdentityFor, outcomeLabel } from "../markets/lines";
 
 const TEAM_MATCH_CONFIDENCE = 1.0;
 const MAPPING_REVIEW_THRESHOLD = 0.8; // matches lib/calc/freshness.ts default
@@ -164,42 +165,41 @@ export async function resolveEvent(prisma: PrismaClient, providerId: string, nor
   };
 }
 
-function outcomeLabel(quote: NormalizedQuote, resolved: ResolvedEvent): string {
-  if (quote.marketType === "total") return quote.side === "over" ? "Over" : "Under";
-  const teamName = quote.side === "home" ? resolved.homeTeamName : resolved.awayTeamName;
-  return quote.marketType === "spread" ? `${teamName} (spread)` : teamName;
-}
-
 /**
  * Resolves (or creates) the Market + Outcome for one normalized quote.
- * Point value is NOT part of the Market/Outcome identity - a market
- * represents "the spread for this event," not "the spread at this exact
- * line," since the line moves. Each odds_snapshots row carries its own
- * point (Section 8.2), so line movement is tracked there, not by minting a
- * new Market every time a book adjusts its number.
  *
- * lineKey is deliberately the literal string "current" rather than null:
- * Postgres treats every NULL as distinct in a unique index, so a compound
- * unique constraint with a null column never enforces uniqueness and the
- * upsert below would silently insert a new row on every ingestion run
- * instead of finding the existing one. A stable sentinel value keeps the
- * upsert idempotent; revisit if/when alternate lines are tracked as
- * separate markets.
+ * The line IS part of the market identity for spreads and totals (M03.01,
+ * lib/markets/lines.ts): "home -3.5" and "home -4" are separate markets, so
+ * only quotes on the same line are ever compared. Before 2026-12-05 every
+ * line shared one market (lineKey "current"), which mixed lines in
+ * consensus, best price, edge and EV. A spread's key is the home team's
+ * line, so the away quote at +3.5 joins the home quote at -3.5. Moneyline
+ * keeps the key "current", unchanged.
+ *
+ * lineKey is never null: Postgres treats every NULL as distinct in a unique
+ * index, so the upsert below would insert a duplicate on every run.
+ *
+ * Returns ok:false - and writes nothing - for a quote whose line can't be
+ * determined (for example a spread with no point). The caller records it
+ * as a warning rather than guessing.
  */
-const CURRENT_LINE_KEY = "current";
+export type ResolveMarketResult = { ok: true; marketId: string; outcomeId: string } | { ok: false; reason: string };
 
 export async function resolveMarketAndOutcome(
   prisma: PrismaClient,
   resolved: ResolvedEvent,
   quote: NormalizedQuote
-): Promise<{ marketId: string; outcomeId: string }> {
+): Promise<ResolveMarketResult> {
+  const identity = lineIdentityFor(quote.marketType, quote.side, quote.point);
+  if (!identity.ok) return { ok: false, reason: identity.reason };
+
   const market = await prisma.market.upsert({
     where: {
       eventId_marketType_period_lineKey: {
         eventId: resolved.eventId,
         marketType: quote.marketType,
         period: "full_game",
-        lineKey: CURRENT_LINE_KEY
+        lineKey: identity.lineKey
       }
     },
     update: {},
@@ -207,7 +207,7 @@ export async function resolveMarketAndOutcome(
       eventId: resolved.eventId,
       marketType: quote.marketType,
       period: "full_game",
-      lineKey: CURRENT_LINE_KEY,
+      lineKey: identity.lineKey,
       status: "open",
       rulesVersion: "v1"
     }
@@ -223,10 +223,10 @@ export async function resolveMarketAndOutcome(
       marketId: market.id,
       participantId,
       side: quote.side,
-      label: outcomeLabel(quote, resolved),
+      label: outcomeLabel(quote.marketType, quote.side, identity.line, quote.side === "home" ? resolved.homeTeamName : resolved.awayTeamName),
       canonicalKey
     }
   });
 
-  return { marketId: market.id, outcomeId: outcome.id };
+  return { ok: true, marketId: market.id, outcomeId: outcome.id };
 }

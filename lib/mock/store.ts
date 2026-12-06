@@ -15,10 +15,10 @@ import { liveScoresEnabled } from "../live/live-scores";
 import { LEAGUES, SPORTSBOOKS, mockSlateTeams, type SportsbookDef } from "./catalog";
 import { mulberry32, pick, randInt } from "./prng";
 import { americanToDecimal, decimalToImpliedProbability } from "../calc/odds";
-import { deVigProportional } from "../calc/devig";
-import { edgePercentagePoints, evPerDollar, evPercent as toEvPercent } from "../calc/ev";
 import { computeFreshness, type FreshnessState } from "../calc/freshness";
 import { SLA_SECONDS, HARD_EXPIRY_SECONDS } from "../calc/freshness-config";
+import { lineIdentityFor, outcomeLabel } from "../markets/lines";
+import { computeOutcomeViews } from "../markets/outcome-views";
 import { opportunityScore, OPPORTUNITY_SCORE_VERSION } from "../calc/score";
 import type {
   BookQuote,
@@ -51,6 +51,9 @@ interface InternalMarket {
   marketId: string;
   eventId: string;
   marketType: MarketType;
+  /** Same identity rules as real ingestion (lib/markets/lines.ts). */
+  lineKey: string;
+  line: number | null;
   outcomes: InternalOutcome[];
 }
 
@@ -75,6 +78,7 @@ function generateBookQuote(
   book: SportsbookDef,
   fairAmerican: number,
   marketType: MarketType,
+  point: number | null,
   now: Date
 ): BookQuote {
   // Each book shades the fair line by a small vig-driven offset plus book-specific noise,
@@ -119,7 +123,7 @@ function generateBookQuote(
     sportsbookName: book.name,
     americanOdds: american,
     decimalOdds: americanToDecimal(american),
-    point: null,
+    point, // every book quotes this market's own line, as real quotes do
     observedAt: observedAt.toISOString(),
     freshness
   };
@@ -249,8 +253,8 @@ function buildEvents(now: Date): InternalEvent[] {
       // Moneyline
       markets.push(
         buildMarket(eventId, "moneyline", [
-          { side: "home", label: home.name, point: null, fairAmerican: randInt(rng, -260, 180) },
-          { side: "away", label: away.name, point: null, fairAmerican: null }
+          { side: "home", label: outcomeLabel("moneyline", "home", null, home.name), point: null, fairAmerican: randInt(rng, -260, 180) },
+          { side: "away", label: outcomeLabel("moneyline", "away", null, away.name), point: null, fairAmerican: null }
         ], now)
       );
 
@@ -258,8 +262,8 @@ function buildEvents(now: Date): InternalEvent[] {
       const spreadPoint = [3.5, 6.5, 7, 4.5, 2.5][randInt(rng, 0, 4)]!;
       markets.push(
         buildMarket(eventId, "spread", [
-          { side: "home", label: `${home.name} -${spreadPoint}`, point: -spreadPoint, fairAmerican: -110 },
-          { side: "away", label: `${away.name} +${spreadPoint}`, point: spreadPoint, fairAmerican: -110 }
+          { side: "home", label: outcomeLabel("spread", "home", -spreadPoint, home.name), point: -spreadPoint, fairAmerican: -110 },
+          { side: "away", label: outcomeLabel("spread", "away", -spreadPoint, away.name), point: spreadPoint, fairAmerican: -110 }
         ], now)
       );
 
@@ -267,8 +271,8 @@ function buildEvents(now: Date): InternalEvent[] {
       const totalPoint = league.key === "mlb" ? 8.5 : league.key === "nhl" ? 6 : league.key === "nba" ? 224.5 : 47.5;
       markets.push(
         buildMarket(eventId, "total", [
-          { side: "over", label: `Over ${totalPoint}`, point: totalPoint, fairAmerican: -108 },
-          { side: "under", label: `Under ${totalPoint}`, point: totalPoint, fairAmerican: -112 }
+          { side: "over", label: outcomeLabel("total", "over", totalPoint, ""), point: totalPoint, fairAmerican: -108 },
+          { side: "under", label: outcomeLabel("total", "under", totalPoint, ""), point: totalPoint, fairAmerican: -112 }
         ], now)
       );
 
@@ -286,6 +290,8 @@ function buildMarket(
   now: Date
 ): InternalMarket {
   const marketId = nextId("mkt");
+  const identity = lineIdentityFor(marketType, sides[0]!.side, sides[0]!.point);
+  if (!identity.ok) throw new Error(`Mock ${marketType} market built with an invalid line: ${identity.reason}`);
 
   // For moneyline, derive the away fair price from the home fair price so the
   // pair is internally consistent (mirrors how a book actually prices a match-up).
@@ -302,7 +308,7 @@ function buildMarket(
     const fairAmerican = s.fairAmerican ?? -110;
     const quotesByBook = new Map<SportsbookKey, BookQuote>();
     for (const book of SPORTSBOOKS) {
-      quotesByBook.set(book.key, generateBookQuote(book, fairAmerican, marketType, now));
+      quotesByBook.set(book.key, generateBookQuote(book, fairAmerican, marketType, s.point, now));
     }
     const fairDecimal = americanToDecimal(fairAmerican);
     return {
@@ -317,7 +323,7 @@ function buildMarket(
     };
   });
 
-  return { marketId, eventId, marketType, outcomes };
+  return { marketId, eventId, marketType, lineKey: identity.lineKey, line: identity.line, outcomes };
 }
 
 // ---------------------------------------------------------------------------
@@ -326,90 +332,21 @@ function buildMarket(
 // ---------------------------------------------------------------------------
 
 function computeMarketView(event: EventSummary, market: InternalMarket): MarketView {
-  // Step 1: per book, de-vig this market's own outcomes to get that book's fair
-  // probability for each side (Section 6.2) - only using eligible (fresh) quotes.
-  const bookFairByOutcome = new Map<string, number[]>(); // outcomeId -> [book fair p, ...]
-
-  for (const book of SPORTSBOOKS) {
-    const quotes = market.outcomes.map((o) => o.quotesByBook.get(book.key)!);
-    const allEligible = quotes.every((q) => isEligible(q.freshness));
-    if (!allEligible) continue;
-
-    const rawProbs = quotes.map((q) => decimalToImpliedProbability(q.decimalOdds));
-    const deVig = deVigProportional(rawProbs);
-    market.outcomes.forEach((o, i) => {
-      const arr = bookFairByOutcome.get(o.outcomeId) ?? [];
-      arr.push(deVig.probabilities[i]!);
-      bookFairByOutcome.set(o.outcomeId, arr);
-    });
-  }
-
-  const outcomeViews: OutcomeView[] = market.outcomes.map((o) => {
-    const quotes = [...o.quotesByBook.values()].sort(
-      (a, b) => new Date(b.observedAt).getTime() - new Date(a.observedAt).getTime()
-    );
-    const eligibleQuotes = quotes.filter((q) => isEligible(q.freshness));
-    const bestQuote =
-      eligibleQuotes.length > 0
-        ? eligibleQuotes.reduce((best, q) => (q.decimalOdds > best.decimalOdds ? q : best))
-        : null;
-
-    const fairSamples = bookFairByOutcome.get(o.outcomeId) ?? [];
-    const eligibleBooks = fairSamples.length;
-    const hasConsensus = eligibleBooks >= 2;
-    const consensusProbability = hasConsensus
-      ? fairSamples.reduce((s, p) => s + p, 0) / fairSamples.length
-      : null;
-
-    const anyMappingReview = quotes.some((q) => q.freshness === "mapping_review");
-    const anyUnavailable = quotes.every((q) => q.freshness === "unavailable");
-    const anyStale = eligibleQuotes.length === 0 && !anyUnavailable;
-
-    let dataQuality: OutcomeView["dataQuality"];
-    if (anyMappingReview) dataQuality = "mapping_review";
-    else if (anyUnavailable) dataQuality = "unavailable";
-    else if (anyStale) dataQuality = "stale";
-    else if (!hasConsensus) dataQuality = "partial";
-    else dataQuality = "complete";
-
-    let edgePp: number | null = null;
-    let ev: number | null = null;
-    let evPct: number | null = null;
-    if (bestQuote && consensusProbability !== null) {
-      const pImplied = decimalToImpliedProbability(bestQuote.decimalOdds);
-      edgePp = edgePercentagePoints(consensusProbability, pImplied);
-      ev = evPerDollar(consensusProbability, bestQuote.decimalOdds);
-      evPct = toEvPercent(ev);
-    }
-
-    return {
-      outcomeId: o.outcomeId,
-      label: o.label,
-      side: o.side,
-      point: o.point,
-      quotes,
-      bestQuote,
-      consensus:
-        hasConsensus && consensusProbability !== null
-          ? { methodVersion: "proportional-v1", probability: consensusProbability, eligibleBooks, overround: 0 }
-          : null,
-      estimate: consensusProbability !== null ? { source: "consensus", pEstimate: consensusProbability } : null,
-      edgePp,
-      ev,
-      evPercent: evPct,
-      score: null,
-      scoreVersion: null,
-      dataQuality
-    };
+  // Shared with lib/db/queries.ts, so both modes apply identical line-equivalence rules.
+  const { outcomes } = computeOutcomeViews({
+    marketType: market.marketType,
+    line: market.line,
+    outcomes: market.outcomes.map((o) => ({ outcomeId: o.outcomeId, label: o.label, side: o.side, quotes: [...o.quotesByBook.values()] })),
+    books: SPORTSBOOKS.map((b) => b.key)
   });
-
   return {
     marketId: market.marketId,
     event,
     marketType: market.marketType,
+    line: market.line,
     period: "full_game",
     rulesVersion: "v1",
-    outcomes: outcomeViews
+    outcomes
   };
 }
 
@@ -649,7 +586,7 @@ export function simulateMarketTick(sampleSize = 24): { affectedMarkets: number; 
 
   for (const { m, o } of sample) {
     for (const book of SPORTSBOOKS) {
-      o.quotesByBook.set(book.key, generateBookQuote(book, o.fairAmerican, m.marketType, now));
+      o.quotesByBook.set(book.key, generateBookQuote(book, o.fairAmerican, m.marketType, o.point, now));
     }
     affectedMarketIds.add(m.marketId);
   }

@@ -88,7 +88,13 @@ export async function ingestLeague(
       const sportsbookId = sportsbookIds.get(quote.sportsbook);
       if (!sportsbookId) continue; // not one of the books this run was scoped to
 
-      const { marketId, outcomeId } = await resolveMarketAndOutcome(prisma, resolved, quote);
+      const market = await resolveMarketAndOutcome(prisma, resolved, quote);
+      if (!market.ok) {
+        // Line can't be determined (e.g. a spread with no point) - skip it, never file it under a guessed line.
+        warnings.push(`Event ${quote.providerEventId} (${quote.sportsbook}/${quote.marketType}/${quote.side}): ${market.reason} - skipped.`);
+        continue;
+      }
+      const { marketId, outcomeId } = market;
 
       const snapshot = await prisma.oddsSnapshot.create({
         data: {

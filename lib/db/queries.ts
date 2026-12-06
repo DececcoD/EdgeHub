@@ -38,10 +38,9 @@ import { prisma } from "./prisma";
  */
 const cache: typeof reactCache =
   typeof reactCache === "function" ? reactCache : (<T extends (...args: any[]) => any>(fn: T): T => fn) as typeof reactCache;
-import { decimalToImpliedProbability } from "../calc/odds";
-import { deVigProportional } from "../calc/devig";
-import { edgePercentagePoints, evPerDollar, evPercent as toEvPercent } from "../calc/ev";
-import { computeFreshness, type FreshnessState } from "../calc/freshness";
+import { computeFreshness } from "../calc/freshness";
+import { parseLineKey } from "../markets/lines";
+import { activeQuoteKeys, computeOutcomeViews, isEligible } from "../markets/outcome-views";
 import { SLA_SECONDS, HARD_EXPIRY_SECONDS } from "../calc/freshness-config";
 import { opportunityScore, OPPORTUNITY_SCORE_VERSION } from "../calc/score";
 import { DEFAULT_MAX_BANKROLL_FRACTION } from "../calc/kelly";
@@ -61,10 +60,6 @@ import type {
 
 /** MVP scope (Decision Log): exactly these 4 books, matching lib/mock/catalog.ts. */
 const MVP_SPORTSBOOKS: SportsbookKey[] = ["fanduel", "draftkings", "betmgm", "caesars"];
-
-function isEligible(state: FreshnessState): boolean {
-  return state === "current" || state === "aging";
-}
 
 // ---------------------------------------------------------------------------
 // Prisma fetch + shape into MarketView (consensus/edge/EV per outcome, no score yet)
@@ -127,109 +122,64 @@ function buildEventSummary(marketRow: { event: any }): EventSummary {
   };
 }
 
-function buildMarketView(marketRow: any): MarketView {
+/**
+ * One market row -> MarketView. Line equivalence (M03.01) is enforced by the
+ * shared lib/markets/outcome-views.ts: only quotes on this market's line are
+ * compared, de-vigged or ranked, exactly as in lib/mock/store.ts.
+ *
+ * `activeKeys` (from activeQuoteKeys) drops quotes a book has superseded by
+ * moving to another line - they stay in history (odds_snapshots), but are
+ * no longer an offered price. `active` is false for a spread/total market no
+ * book currently offers, or whose line is unknown (the legacy mixed-line
+ * markets); those are hidden from listings and rankings but still resolve
+ * by ID, so an old analyzer link shows "unavailable" rather than a 404.
+ */
+function buildMarketView(marketRow: any, activeKeys: Set<string>): { view: MarketView; active: boolean } {
   const event = buildEventSummary(marketRow);
   const marketType = marketRow.marketType as MarketType;
+  const line = parseLineKey(marketType, marketRow.lineKey);
   const now = new Date();
 
-  // Step 1: per book, de-vig this market's own outcomes (Section 6.2) - only
-  // using eligible (fresh) quotes, exactly mirroring lib/mock/store.ts.
-  const bookFairByOutcome = new Map<string, number[]>();
-
-  for (const bookKey of MVP_SPORTSBOOKS) {
-    const perOutcomeQuote = marketRow.outcomes.map((o: any) => {
-      const row = o.currentOdds.find((c: any) => c.sportsbook.key === bookKey);
-      if (!row) return null;
-      const freshness = computeFreshness({
-        observedAt: row.snapshot.observedAt,
-        now,
-        targetSlaSeconds: SLA_SECONDS[marketType],
-        hardExpirySeconds: HARD_EXPIRY_SECONDS
-      }).state;
-      return { outcomeId: o.id, decimalOdds: Number(row.snapshot.decimalOdds), freshness };
-    });
-
-    if (perOutcomeQuote.some((q: any) => !q || !isEligible(q.freshness))) continue;
-
-    const rawProbs = perOutcomeQuote.map((q: any) => decimalToImpliedProbability(q.decimalOdds));
-    const deVig = deVigProportional(rawProbs);
-    perOutcomeQuote.forEach((q: any, i: number) => {
-      const arr = bookFairByOutcome.get(q.outcomeId) ?? [];
-      arr.push(deVig.probabilities[i]!);
-      bookFairByOutcome.set(q.outcomeId, arr);
-    });
-  }
-
-  const outcomes: OutcomeView[] = marketRow.outcomes.map((o: any) => {
-    const quotes: BookQuote[] = o.currentOdds
-      .map((row: any) => {
-        const freshness = computeFreshness({
-          observedAt: row.snapshot.observedAt,
-          now,
-          targetSlaSeconds: SLA_SECONDS[marketType],
-          hardExpirySeconds: HARD_EXPIRY_SECONDS
-        }).state;
-        return {
+  const outcomes = marketRow.outcomes.map((o: any) => ({
+    outcomeId: o.id,
+    label: o.label,
+    side: o.side as OutcomeView["side"],
+    quotes: o.currentOdds
+      .filter((row: any) => activeKeys.has(`${o.id}|${row.sportsbook.key}`))
+      .map(
+        (row: any): BookQuote => ({
           sportsbookKey: row.sportsbook.key as SportsbookKey,
           sportsbookName: row.sportsbook.name,
           americanOdds: row.snapshot.americanOdds,
           decimalOdds: Number(row.snapshot.decimalOdds),
           point: row.snapshot.point !== null ? Number(row.snapshot.point) : null,
           observedAt: row.snapshot.observedAt.toISOString(),
-          freshness
-        };
-      })
-      .sort((a: BookQuote, b: BookQuote) => new Date(b.observedAt).getTime() - new Date(a.observedAt).getTime());
+          freshness: computeFreshness({
+            observedAt: row.snapshot.observedAt,
+            now,
+            targetSlaSeconds: SLA_SECONDS[marketType],
+            hardExpirySeconds: HARD_EXPIRY_SECONDS
+          }).state
+        })
+      )
+  }));
 
-    const eligibleQuotes = quotes.filter((q) => isEligible(q.freshness));
-    const bestQuote = eligibleQuotes.length > 0 ? eligibleQuotes.reduce((best, q) => (q.decimalOdds > best.decimalOdds ? q : best)) : null;
+  const result = computeOutcomeViews({ marketType, line, outcomes, books: MVP_SPORTSBOOKS });
+  const hasQuotes = result.outcomes.some((o) => o.quotes.length > 0);
+  const active = marketType === "moneyline" ? true : line !== undefined && hasQuotes;
 
-    const fairSamples = bookFairByOutcome.get(o.id) ?? [];
-    const eligibleBooks = fairSamples.length;
-    const hasConsensus = eligibleBooks >= 2;
-    const consensusProbability = hasConsensus ? fairSamples.reduce((s, p) => s + p, 0) / fairSamples.length : null;
-
-    const anyMappingReview = false; // mapping-review is gated before an Outcome even exists (see lib/ingest/identity.ts) - nothing to flag at read time
-    const anyUnavailable = quotes.length > 0 && quotes.every((q) => q.freshness === "unavailable");
-    const anyStale = eligibleQuotes.length === 0 && !anyUnavailable && quotes.length > 0;
-
-    let dataQuality: OutcomeView["dataQuality"];
-    if (quotes.length === 0) dataQuality = "unavailable";
-    else if (anyMappingReview) dataQuality = "mapping_review";
-    else if (anyUnavailable) dataQuality = "unavailable";
-    else if (anyStale) dataQuality = "stale";
-    else if (!hasConsensus) dataQuality = "partial";
-    else dataQuality = "complete";
-
-    let edgePp: number | null = null;
-    let ev: number | null = null;
-    let evPct: number | null = null;
-    if (bestQuote && consensusProbability !== null) {
-      const pImplied = decimalToImpliedProbability(bestQuote.decimalOdds);
-      edgePp = edgePercentagePoints(consensusProbability, pImplied);
-      ev = evPerDollar(consensusProbability, bestQuote.decimalOdds);
-      evPct = toEvPercent(ev);
-    }
-
-    return {
-      outcomeId: o.id,
-      label: o.label,
-      side: o.side,
-      point: null, // current point lives on each snapshot, not the Outcome row - see lib/ingest/identity.ts's CURRENT_LINE_KEY note
-      quotes,
-      bestQuote,
-      consensus: hasConsensus && consensusProbability !== null ? { methodVersion: "proportional-v1", probability: consensusProbability, eligibleBooks, overround: 0 } : null,
-      estimate: consensusProbability !== null ? { source: "consensus", pEstimate: consensusProbability } : null,
-      edgePp,
-      ev,
-      evPercent: evPct,
-      score: null,
-      scoreVersion: null,
-      dataQuality
-    } satisfies OutcomeView;
-  });
-
-  return { marketId: marketRow.id, event, marketType, period: "full_game", rulesVersion: marketRow.rulesVersion, outcomes };
+  return {
+    view: {
+      marketId: marketRow.id,
+      event,
+      marketType,
+      line: line ?? null,
+      period: "full_game",
+      rulesVersion: marketRow.rulesVersion,
+      outcomes: result.outcomes
+    },
+    active
+  };
 }
 
 /**
@@ -244,9 +194,24 @@ function buildMarketView(marketRow: any): MarketView {
  * page calling listOpportunities and getFreshnessHealth) share one fetch
  * instead of hitting Postgres twice.
  */
-export const getAllMarketViewsWithScores = cache(async (): Promise<MarketView[]> => {
+const loadMarketViews = cache(async (): Promise<{ active: MarketView[]; inactive: MarketView[] }> => {
   const marketRows = await prisma.market.findMany({ include: marketInclude });
-  const views = marketRows.map(buildMarketView);
+  const activeKeys = activeQuoteKeys(
+    marketRows.flatMap((m: any) =>
+      m.outcomes.flatMap((o: any) =>
+        o.currentOdds.map((row: any) => ({
+          eventId: m.eventId,
+          marketType: m.marketType as MarketType,
+          outcomeId: o.id,
+          sportsbookKey: row.sportsbook.key,
+          fetchedAt: row.snapshot.fetchedAt
+        }))
+      )
+    )
+  );
+  const built = marketRows.map((row: any) => buildMarketView(row, activeKeys));
+  const views = built.filter((b) => b.active).map((b) => b.view);
+  const inactive = built.filter((b) => !b.active).map((b) => b.view);
 
   const cohortEdges = new Map<MarketType, number[]>();
   for (const view of views) {
@@ -302,8 +267,15 @@ export const getAllMarketViewsWithScores = cache(async (): Promise<MarketView[]>
     }
   }
 
-  return views;
+  return { active: views, inactive };
 });
+
+/**
+ * Every currently offered market, scored. Line markets no book offers any
+ * more (and the legacy mixed-line markets) are excluded - see buildMarketView.
+ */
+export const getAllMarketViewsWithScores = cache(async (): Promise<MarketView[]> => (await loadMarketViews()).active);
+
 
 // ---------------------------------------------------------------------------
 // Public query API - same signatures as lib/mock/store.ts, async throughout.
@@ -315,8 +287,8 @@ export async function listMarkets(filters?: { leagueKey?: LeagueKey; marketType?
 }
 
 export async function getMarketById(marketId: string): Promise<MarketView | null> {
-  const views = await getAllMarketViewsWithScores();
-  return views.find((m) => m.marketId === marketId) ?? null;
+  const { active, inactive } = await loadMarketViews();
+  return active.find((m) => m.marketId === marketId) ?? inactive.find((m) => m.marketId === marketId) ?? null;
 }
 
 /**
@@ -384,8 +356,8 @@ export async function listOpportunities(filters: OpportunityFilters = {}): Promi
 }
 
 export async function findOutcome(outcomeId: string): Promise<{ market: MarketView; outcome: OutcomeView } | null> {
-  const views = await getAllMarketViewsWithScores();
-  for (const view of views) {
+  const { active, inactive } = await loadMarketViews();
+  for (const view of [...active, ...inactive]) {
     const outcome = view.outcomes.find((o) => o.outcomeId === outcomeId);
     if (outcome) return { market: view, outcome };
   }
