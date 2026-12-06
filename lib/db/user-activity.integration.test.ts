@@ -1,7 +1,9 @@
 /**
  * Postgres user-activity store against a REAL database (sprint stage 6).
  * Skipped unless TEST_DATABASE_URL points at a scratch database with the
- * migrations applied, e.g.
+ * migrations applied and the catalog seeded (`prisma migrate deploy` then
+ * `npm run db:seed`, both with DATABASE_URL set to the scratch database;
+ * CI does this in its integration job), e.g.
  *
  *   TEST_DATABASE_URL=postgresql://edgehub:edgehub@localhost:5432/edgehub_activitycheck npx vitest run lib/db/user-activity.integration.test.ts
  *

@@ -29,6 +29,51 @@ jobs:
 
       - run: npm run build
 
+  # Sprint stage 8: the Postgres side was never exercised in CI - the
+  # integration tests skip without TEST_DATABASE_URL. This job applies every
+  # migration to an empty database, fails if they drift from schema.prisma,
+  # seeds the catalog and runs the database integration tests against it.
+  # A throwaway service database, never a real one; the tests refuse a
+  # database named "edgehub".
+  db-integration:
+    runs-on: ubuntu-latest
+    needs: build-and-test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: edgehub
+          POSTGRES_PASSWORD: edgehub
+          POSTGRES_DB: edgehub_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U edgehub -d edgehub_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://edgehub:edgehub@localhost:5432/edgehub_ci
+      TEST_DATABASE_URL: postgresql://edgehub:edgehub@localhost:5432/edgehub_ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - run: npm ci
+
+      - run: npx prisma migrate deploy
+
+      # Exit code 2 = the migrated database differs from schema.prisma.
+      - run: npx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+
+      - run: npm run db:seed
+
+      - run: npx vitest run lib/db/user-activity.integration.test.ts
+
   e2e:
     runs-on: ubuntu-latest
     needs: build-and-test

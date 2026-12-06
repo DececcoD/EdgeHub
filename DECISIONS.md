@@ -302,3 +302,31 @@ Other affected packages: zod 3 (memory exhaustion, high), Next's bundled postcss
 
 Audit snapshots before and after are in `C:\Users\decec\Desktop\EdgeHub-backups\npm-audit-*-stage7-20261206.json`.
 
+## Engineering decision: regression testing gaps closed (sprint stage 8, 2026-12-06)
+
+Approved by the founder as stage 8 of the "Trustworthy Numbers, Durable Data" sprint ("complete regression testing").
+
+**What ran.** Every existing suite was run on the stage 7 commit (`a12abd8`):
+- typecheck and lint
+- 321 unit tests
+- the 8 database integration tests, against a database built from zero by migrations
+- the production build
+- the 54 browser specs (mock mode)
+- the line-identity validation SQL against the live database
+
+No product regressions were found. Three gaps in the test setup were found and closed.
+
+**1. The browser suite could test the wrong app.**
+- **Problem:** it used port 3000 with `reuseExistingServer: true`, and relied on the caller to set `USE_MOCK_DATA=true`. With the real-mode app already running on 3000 (here, an orphaned process), it silently ran against that app instead: 7 specs failed for want of mock fixtures, and the specs that create data wrote it into the live database as the demo account (2 bets with settlements, 2 prediction positions, 2 alerts, 4 sign-up users).
+- **Fix:** `playwright.config.ts` now always starts its own fresh server on port 3100 (`reuseExistingServer: false`), with `USE_MOCK_DATA=true` set in the config itself.
+- **Cleanup:** the stray test rows were removed after a full backup (`EdgeHub-backups\edgehub-pre-e2e-cleanup-20261206.dump`, sha256 67ab1000…). It was one transaction with exact IDs and count checks; no other data was touched, and the odds history fingerprints are unchanged.
+
+**2. CI never touched Postgres.** The integration tests skip without `TEST_DATABASE_URL`, and nothing applied the migrations, so a broken migration or a schema/migration drift would have passed CI.
+- **Fix:** a new `db-integration` job with a Postgres 16 service. It applies every migration from empty, runs `prisma migrate diff --exit-code` (shown to fail on an injected drift), seeds the catalog, then runs the integration tests. The steps were replayed locally on a fresh database: all pass.
+
+**3. Nothing automated covered real-data mode.** Real mode had only been checked by hand.
+- **Fix:** `scripts/regression-real.ts` (`npm run test:real`), 54 checks against a running real-mode app; see the README. It is not in CI, which has no real data; it is a local or pre-deploy check.
+- **Choices:** it is read-only except for rows it creates and then deletes by ID. It never overwrites an existing bankroll, and it calls no paid service.
+
+**Not changed.** No application code and no schema.
+

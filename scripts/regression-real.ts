@@ -1,0 +1,241 @@
+/**
+ * Real-data-mode regression check (sprint stage 8). The Playwright suite
+ * covers mock mode only, because it depends on mock fixtures; this covers what
+ * only exists in real mode: the Postgres user-activity store, the migrated
+ * market data and the running real-mode server.
+ *
+ *   npm run build && npm run start          # real mode: USE_MOCK_DATA="false"
+ *   npm run test:real                       # another terminal; BASE_URL defaults to http://localhost:3000
+ *
+ * Safe to run against the local live database:
+ *   - data checks are read-only;
+ *   - the round trips write through the API as the demo account, and every
+ *     row created is deleted again by ID at the end, even on failure.
+ *     Rows that existed before are never touched. A bankroll that already
+ *     exists is checked by reading it only, never overwritten.
+ *   - It calls no paid service: not the AI explanation endpoint (a paid call
+ *     with a real key), and not The Odds API (no ingestion).
+ * Refuses to run unless the server reports real mode.
+ *
+ * Side effect: it sends 11 bad login requests to prove the rate limit, which
+ * uses up this client's login allowance for one minute.
+ */
+import "dotenv/config";
+import { PrismaClient } from "@prisma/client";
+
+const BASE = (process.env.BASE_URL ?? "http://localhost:3000").replace(/\/$/, "");
+const prisma = new PrismaClient();
+
+/** Lowest snapshot count seen after the stage 1-3 migration (2026-12-06). History is append-only, so it must never drop below this. */
+const SNAPSHOT_FLOOR = 14_324;
+
+type Result = { name: string; ok: boolean; detail?: string };
+const results: Result[] = [];
+function check(name: string, ok: boolean, detail?: string) {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+}
+async function guard(name: string, fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (err) {
+    check(name, false, err instanceof Error ? err.message : String(err));
+  }
+}
+
+async function api(method: string, path: string, body?: unknown) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: "manual"
+  });
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    /* not JSON */
+  }
+  return { status: res.status, headers: res.headers, json, text };
+}
+
+// Everything created, for cleanup.
+const created = { bets: [] as string[], positions: [] as string[], alerts: [] as string[], watchlist: [] as string[] };
+
+async function main() {
+  // --- 0. Server and mode ----------------------------------------------------
+  const health = await api("GET", "/api/health");
+  if (health.json?.mode !== "real") {
+    console.error(`Refusing to run: ${BASE}/api/health reports mode ${JSON.stringify(health.json?.mode)}, not "real".`);
+    process.exit(2);
+  }
+  check("server is up in real data mode", health.status === 200);
+
+  // --- 1. Market data invariants (stages 1-3, M03.01), read-only -------------
+  await guard("market data invariants", async () => {
+    const [row] = await prisma.$queryRaw<any[]>`
+      select
+        (select count(*) from (select o.id from outcomes o join current_odds c on c."outcomeId" = o.id
+           join odds_snapshots s on s.id = c."snapshotId" join markets m on m.id = o."marketId"
+           where m."marketType" in ('spread','total') and m."lineKey" <> 'legacy-mixed-lines'
+           group by o.id having count(distinct s.point) > 1) x)::int as mixed_current,
+        (select count(*) from odds_snapshots s join outcomes o on o.id = s."outcomeId" join markets m on m.id = s."marketId"
+           where m."marketType" in ('spread','total') and m."lineKey" not in ('current','legacy-mixed-lines') and (
+             (m."marketType" = 'spread' and s.point <> (case when o.side = 'home' then 1 else -1 end) * substring(m."lineKey" from 6)::numeric)
+             or (m."marketType" = 'total' and s.point <> substring(m."lineKey" from 7)::numeric) or s.point is null))::int as wrong_line,
+        (select count(*) from odds_snapshots s join outcomes o on o.id = s."outcomeId" where o."marketId" <> s."marketId")::int as inconsistent,
+        (select count(*) from (select 1 from markets group by "eventId","marketType",period,"lineKey" having count(*) > 1) a)::int as dup_markets,
+        (select count(*) from (select 1 from outcomes group by "marketId","canonicalKey" having count(*) > 1) b)::int as dup_outcomes,
+        (select count(*) from markets where "marketType" in ('spread','total') and "lineKey" = 'legacy-mixed-lines' and status <> 'suspended')::int as active_legacy,
+        (select count(*) from odds_snapshots)::int as snapshots`;
+    check("no spread/total outcome quotes mixed lines", row.mixed_current === 0, `${row.mixed_current}`);
+    check("every line-market snapshot sits on its market's line", row.wrong_line === 0, `${row.wrong_line}`);
+    check("snapshot market = its outcome's market", row.inconsistent === 0, `${row.inconsistent}`);
+    check("no duplicate markets or outcomes", row.dup_markets === 0 && row.dup_outcomes === 0, `markets ${row.dup_markets}, outcomes ${row.dup_outcomes}`);
+    check("legacy mixed-line markets stay suspended", row.active_legacy === 0, `${row.active_legacy} active`);
+    check(`odds history not deleted (>= ${SNAPSHOT_FLOOR} snapshots)`, row.snapshots >= SNAPSHOT_FLOOR, `${row.snapshots}`);
+  });
+
+  // --- 2. Pages --------------------------------------------------------------
+  const outcome = await prisma.$queryRaw<{ id: string }[]>`
+    select o.id from outcomes o join current_odds c on c."outcomeId" = o.id limit 1`;
+  const pages = ["/", "/dashboard", "/markets", "/markets?league=nba&q=a", "/opportunities", "/opportunities?minEdge=1", "/predictions",
+    "/tracker", "/portfolio", "/alerts", "/alerts?create=1&subjectLabel=x", "/account", "/admin", "/learn", "/login", "/signup",
+    "/calculator", "/pricing", "/methodology", "/responsible-use", "/faq", "/privacy", "/terms"];
+  if (outcome[0]) pages.push(`/analyzer/${outcome[0].id}`);
+  for (const p of pages) {
+    await guard(`page ${p}`, async () => {
+      const r = await api("GET", p);
+      check(`page ${p}`, r.status === 200, `${r.status}`);
+    });
+  }
+  await guard("unknown outcome", async () => {
+    const r = await api("GET", "/analyzer/00000000-0000-0000-0000-000000000000");
+    check("unknown outcome is a 404 page, not a 500", r.status === 404, `${r.status}`);
+  });
+
+  // --- 3. Security headers (stage 5 / Section 14) -----------------------------
+  await guard("security headers", async () => {
+    const r = await api("GET", "/dashboard");
+    const csp = r.headers.get("content-security-policy") ?? "";
+    check("CSP header present, no unsafe-eval", csp.includes("default-src 'self'") && !csp.includes("unsafe-eval"));
+    check("X-Frame-Options DENY", r.headers.get("x-frame-options") === "DENY");
+    check("HSTS present", Boolean(r.headers.get("strict-transport-security")));
+  });
+
+  // --- 4. API contract (zod 4 upgrade, stage 7) -------------------------------
+  await guard("validation error shape", async () => {
+    const r = await api("POST", "/api/v1/tracker", { eventId: "x" });
+    check(
+      "invalid body -> 400 VALIDATION_ERROR with per-field details",
+      r.status === 400 && r.json?.code === "VALIDATION_ERROR" && Array.isArray(r.json?.details?.fieldErrors?.eventLabel),
+      `${r.status} ${r.json?.code}`
+    );
+  });
+  await guard("not found shape", async () => {
+    const r = await api("PATCH", "/api/v1/alerts/does-not-exist", { status: "paused" });
+    check("unknown alert -> 404 NOT_FOUND", r.status === 404 && r.json?.code === "NOT_FOUND", `${r.status}`);
+  });
+
+  // --- 5. User activity persists in Postgres (stage 6) ------------------------
+  await guard("bet round trip", async () => {
+    const note = `regression note ${Date.now()}`;
+    const r = await api("POST", "/api/v1/tracker", {
+      eventId: "regression-evt", eventLabel: "Regression @ Check", leagueKey: "nba", marketType: "moneyline",
+      selectionLabel: "Regression", sportsbookKey: "fanduel", oddsAmerican: -110, stakeAmount: 10, notes: note
+    });
+    check("bet created", r.status === 201, `${r.status}`);
+    const id: string = r.json.data.id;
+    created.bets.push(id);
+    const listed = (await api("GET", "/api/v1/tracker")).json.data.find((b: any) => b.id === id);
+    check("bet listed with its note", listed?.notes === note && listed?.oddsAmerican === -110);
+    const row = await prisma.betEntry.findUnique({ where: { id } });
+    check("bet stored in Postgres, note encrypted", Boolean(row?.notesEncrypted?.startsWith("v1:")) && !row!.notesEncrypted!.includes("regression"));
+    const settled = await api("PATCH", `/api/v1/tracker/${id}`, { status: "won" });
+    check("bet settles with correct profit", settled.status === 200 && Math.abs(settled.json.data.netProfit - 9.09) < 0.01, `${settled.json?.data?.netProfit}`);
+    const settlements = await prisma.betSettlement.count({ where: { betEntryId: id } });
+    check("settlement kept as an audit row", settlements === 1, `${settlements}`);
+  });
+
+  await guard("prediction position round trip", async () => {
+    const r = await api("POST", "/api/v1/predictions/positions", {
+      provider: "kalshi", providerMarketId: "REGRESSION-1", marketTitle: "Regression market", outcomeLabel: "Yes", entryPrice: 0.5, stakeAmount: 10
+    });
+    check("position created", r.status === 201, `${r.status}`);
+    const id: string = r.json.data.id;
+    created.positions.push(id);
+    const settled = await api("PATCH", `/api/v1/predictions/positions/${id}`, { status: "won", closingPrice: 1 });
+    check("position settles (stake 10 at 0.50 wins 10)", settled.status === 200 && Math.abs(settled.json.data.netProfit - 10) < 0.01, `${settled.json?.data?.netProfit}`);
+    check("position stored in Postgres", (await prisma.predictionPosition.count({ where: { id } })) === 1);
+  });
+
+  await guard("alert round trip", async () => {
+    const r = await api("POST", "/api/v1/alerts", { subjectLabel: "Regression alert", subjectType: "outcome", subjectId: "regression", conditionType: "edge_threshold", threshold: 99 });
+    check("alert created", r.status === 201, `${r.status}`);
+    const id: string = r.json.data.id;
+    created.alerts.push(id);
+    check("alert listed", Boolean((await api("GET", "/api/v1/alerts")).json.data.find((a: any) => a.id === id)));
+    const paused = await api("PATCH", `/api/v1/alerts/${id}`, { status: "paused" });
+    check("alert pauses", paused.json?.data?.status === "paused");
+    const del = await api("DELETE", `/api/v1/alerts/${id}`);
+    check("alert deletes", del.status === 200 && (await prisma.alert.count({ where: { id } })) === 0);
+    created.alerts = created.alerts.filter((a) => a !== id);
+  });
+
+  await guard("watchlist round trip", async () => {
+    const outcomeId = `regression-${Date.now()}`;
+    const add = await api("POST", "/api/v1/watchlist", { outcomeId });
+    created.watchlist.push(outcomeId);
+    await api("POST", "/api/v1/watchlist", { outcomeId }); // duplicate
+    const rows = await prisma.watchlistItem.count({ where: { outcomeId } });
+    check("watchlist add is stored once", add.status === 201 && rows === 1, `${rows}`);
+    await api("DELETE", "/api/v1/watchlist", { outcomeId });
+    check("watchlist remove", (await prisma.watchlistItem.count({ where: { outcomeId } })) === 0);
+    created.watchlist = [];
+  });
+
+  await guard("bankroll round trip", async () => {
+    const before = await api("GET", "/api/v1/account/bankroll");
+    if (before.json?.data) {
+      check("bankroll readable (existing value left untouched)", before.status === 200);
+      return;
+    }
+    const set = await api("PATCH", "/api/v1/account/bankroll", { startingAmount: 777, maxStakeFraction: 0.02 });
+    const got = await api("GET", "/api/v1/account/bankroll");
+    check("bankroll saves and reads back", set.status === 200 && got.json?.data?.startingAmount === 777);
+    const cleared = await api("DELETE", "/api/v1/account/bankroll");
+    check("bankroll clears", cleared.status === 200 && (await api("GET", "/api/v1/account/bankroll")).json?.data == null);
+  });
+
+  // --- 6. Rate limiting (stage 5) -- last, it uses up the login allowance ------
+  await guard("login rate limit", async () => {
+    let last = await api("POST", "/api/auth/login", {});
+    for (let i = 1; i < 11; i++) last = await api("POST", "/api/auth/login", {});
+    check("11th login attempt in a minute -> 429 with Retry-After", last.status === 429 && Boolean(last.headers.get("retry-after")), `${last.status}`);
+  });
+}
+
+async function cleanup() {
+  for (const id of created.bets) {
+    await prisma.betSettlement.deleteMany({ where: { betEntryId: id } });
+    await prisma.betEntry.deleteMany({ where: { id } });
+  }
+  if (created.positions.length) await prisma.predictionPosition.deleteMany({ where: { id: { in: created.positions } } });
+  for (const id of created.alerts) await api("DELETE", `/api/v1/alerts/${id}`);
+  for (const outcomeId of created.watchlist) await api("DELETE", "/api/v1/watchlist", { outcomeId });
+  const left =
+    (await prisma.betEntry.count({ where: { id: { in: created.bets } } })) +
+    (await prisma.predictionPosition.count({ where: { id: { in: created.positions } } }));
+  console.log(`cleanup: removed ${created.bets.length} bet(s), ${created.positions.length} position(s); ${left} left behind`);
+}
+
+main()
+  .catch((err) => check("run", false, err instanceof Error ? err.message : String(err)))
+  .finally(async () => {
+    await cleanup().catch((err) => check("cleanup", false, String(err)));
+    await prisma.$disconnect();
+    const failed = results.filter((r) => !r.ok);
+    console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+    process.exit(failed.length ? 1 : 0);
+  });

@@ -45,7 +45,19 @@ npm run test:e2e                  # or: npm run test:e2e:ui for the interactive 
 
 50 Playwright specs in `e2e/` - the first committed regression suite for this project; every feature before this was verified with one-off manual Playwright runs during the pass that built it, then discarded. Covers: every core route loads clean (`smoke.spec.ts`), the mock signup/login/logout round trip (`auth.spec.ts`), cross-tab real-time tick push and alert firing on the in-process bus (`realtime.spec.ts`) - the two hardest-to-regress-test behaviors in this app, formalizing what had been manual two-tab runs each time they were touched - tracker/watchlist/alerts CRUD (`tracker-watchlist-alerts.spec.ts`), the bankroll feature's three gated states (`bankroll.spec.ts`), admin RBAC (`admin.spec.ts`), and a `@axe-core/playwright` WCAG 2.2 AA scan across all 20 routes (`accessibility.spec.ts`), formalizing the Section 14 QA pass into a permanent check instead of a one-time audit.
 
-`playwright.config.ts` always boots a **production** server (`npm run build && npm run start`), never `next dev` - dev mode's HMR needs `eval()`, which this app's CSP deliberately blocks (see `middleware.ts`), so running against dev mode would fail every spec on a CSP console error that has nothing to do with the feature under test. Runs single-worker/fully-serial: the mock demo user's tracker/alerts/watchlist/bankroll state lives in one in-process `Map` shared by every request, and parallel specs would race on it. Also runs in CI (`.github/workflows/ci.yml`'s `e2e` job) after the lint/typecheck/unit-test/build job passes.
+`playwright.config.ts` always boots a **production** server (`npm run build && npm run start`), never `next dev` - dev mode's HMR needs `eval()`, which this app's CSP deliberately blocks (see `middleware.ts`), so running against dev mode would fail every spec on a CSP console error that has nothing to do with the feature under test. Runs single-worker/fully-serial: the mock demo user's tracker/alerts/watchlist/bankroll state lives in one in-process `Map` shared by every request, and parallel specs would race on it. Also runs in CI (`.github/workflows/ci.yml`'s `e2e` job) after the lint/typecheck/unit-test/build job passes. Since sprint stage 8 (2026-12-06) the suite starts its own fresh server on port **3100** in mock data mode (set in the config, whatever `.env` says) and never reuses a running one. Before that it could silently test an app already running on port 3000, in whatever mode that app was in. Its build still writes `.next`, so stop a running `npm run start` first and rebuild afterwards.
+
+**Real-data mode (`npm run test:real`).** The browser suite above only covers mock mode. `scripts/regression-real.ts` (sprint stage 8) checks a running real-mode app (`BASE_URL`, default `http://localhost:3000`) and the database it uses:
+- the market-line invariants from stages 1-3
+- every page
+- the security headers
+- the API error format
+- a save, read back and settle round trip for bets, prediction positions, alerts, the watchlist and the bankroll, all in Postgres
+- the login rate limit
+
+It refuses to run unless the server reports real mode, deletes every row it creates (even on failure), never overwrites an existing bankroll, and calls no paid service (no AI explanation, no Odds API ingest). Run it after `npm run build && npm run start`. It uses up the login rate-limit allowance for a minute.
+
+**Database integration tests.** `lib/db/user-activity.integration.test.ts` needs `TEST_DATABASE_URL` pointing at a scratch database, migrated and seeded. CI's `db-integration` job does this against a throwaway Postgres service: it applies every migration from an empty database, fails if they drift from `schema.prisma`, seeds the catalog, then runs the tests.
 
 ## Moving off mock data
 

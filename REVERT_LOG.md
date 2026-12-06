@@ -301,3 +301,26 @@ This reinstates the advisories listed in DECISIONS.md, including the critical re
 
 - **2026-12-06**: upgraded; committed with founder approval (not pushed).
 
+---
+
+# Revert log - regression testing (sprint stage 8, 2026-12-06)
+
+No application code or schema change. Restore point: tag `pre-regression-testing` = `a12abd8`.
+
+| Change | Files | To undo |
+|---|---|---|
+| Browser suite isolated (port 3100, own server, mock mode) | `playwright.config.ts`, `README.md` | revert the file; the old behaviour can test whatever runs on port 3000 |
+| CI Postgres integration job | `.github/workflows/ci.yml` | revert the file |
+| Real-mode regression script | `scripts/regression-real.ts`, `package.json` (`test:real`) | delete the script and the npm script |
+| Test doc note | `lib/db/user-activity.integration.test.ts` | revert the file |
+
+**Data.** Test rows written by mistake by the browser suite (see DECISIONS.md) were deleted from the live database:
+- 2 bets with their 2 settlements, 2 prediction positions and 2 alerts, all labelled "E2E Test …"
+- 4 `e2e-*@edgehub.app` users and their profiles
+
+Backup taken just before: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-e2e-cleanup-20261206.dump`. To restore those rows, `pg_restore` it into a scratch database and copy them across. A full restore would also roll back any odds and live-score data written since.
+
+## Change log
+
+- **2026-12-06**: done; committed with founder approval (not pushed).
+
