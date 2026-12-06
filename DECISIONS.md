@@ -232,3 +232,37 @@ Approved by the founder as stage 5 of the "Trustworthy Numbers, Durable Data" sp
 - The CSP still allows `'unsafe-inline'` (§7 #12, to revisit after the Next.js upgrade).
 - Mock auth must still never face the public. A deployed dev site needs Clerk or Cloudflare Access in front of it: an open founder decision.
 
+## Engineering decision: persist user activity in Postgres (sprint stage 6, 2026-12-06)
+
+Approved by the founder as stage 6 of the "Trustworthy Numbers, Durable Data" sprint (audit §7 #2). Until now, tracked bets, alerts and their fired history, the watchlist, prediction positions and AI-usage counters lived in server memory in every mode, including real mode, so every restart or deploy erased them. The bankroll was already in Postgres, but in the mock-auth + real-data setup it failed on a foreign key.
+
+**Decision.**
+1. **One seam, one switch.** `lib/user-activity.ts` mirrors `lib/data-source.ts`: `USE_MOCK_DATA="false"` stores in Postgres (`lib/db/user-activity.ts`); otherwise memory (`lib/mock/user-data.ts`), unchanged.
+   - No page or route imports a store directly any more.
+   - There is no silent fallback: a database error is an error, never quietly served from memory.
+   - Rollback to memory is setting `USE_MOCK_DATA=true`, which also switches market data to mock.
+2. **Who the user is.**
+   - With Clerk, `session.userId` already is the `users.id` row.
+   - With mock auth + real data (the founder's local setup), the session user only exists in memory, so `activityUserId()` gives it a `users` row keyed by email: the one stable identifier mock auth has. The role in that row is always `user`; mock-auth admin comes from the session (`DEMO_ADMIN_ENABLED`).
+   - The timezone is mirrored into `user_profiles`, so alert quiet hours are evaluated in the user's timezone.
+3. **No invented history in real mode.** The demo account's seeded bets, alerts and watchlist stay mock-mode only. A real journal starts empty.
+4. **Schema.** One additive migration, `20261206070000_user_activity_persistence`, on tables that were all empty, so no data needed moving:
+   - **Bets:** `bet_entries` gains the display fields the tracker shows (event, league, selection, American odds as entered). Every status change is a `bet_settlements` row, the existing audit-trail table (TRK-04). A correction is a new row; earlier ones are kept. Auto-settlement notes are recorded with the status change.
+   - **Alerts:** `alerts` gains `subjectLabel` and `lastTriggeredAt`. `alert_events` gains `userId`, and its `alertId` becomes nullable with `ON DELETE SET NULL`, so deleting an alert keeps the record that it fired, as the in-memory version did. The unique `(alertId, transitionKey)` makes recording a fire idempotent.
+   - **Watchlist:** one default list per user (`watchlists (userId, name)` unique), with no duplicate items (`watchlist_items (watchlistId, outcomeId)` unique).
+   - **New tables:** `prediction_positions` (prices kept to 6 decimals; history as JSON) and `ai_usage_days`, whose counter increments atomically so concurrent requests can't under-count against the plan's daily quota.
+5. **Notes encrypted at rest.** `notesEncrypted` always implied encryption that was never implemented. `lib/security/notes-crypto.ts` uses AES-256-GCM, with a random IV and an auth tag that rejects tampering.
+   - The key is `NOTES_ENCRYPTION_KEY`, 32 bytes, base64. A note is refused, not stored in plain text, if the key is missing.
+   - A note that can't be decrypted reads back as absent, with a logged warning, and never as garbage.
+   - Numbers (bankroll, stakes, odds) stay plain columns, per item 6.
+6. **Alert evaluation** reads alerts, last-trigger times, user email and timezone through the seam. In real mode alerts therefore survive restarts, and email and quiet hours work for database users.
+
+**Verified.**
+- **Rehearsal** on a restored copy (`edgehub_activitycheck`): migrate; 8 integration tests against real Postgres; the rollback refused while user rows existed; confirmed rollback gave a schema byte-identical to the pre-migration dump; re-apply.
+- **Live:** one bet (with a note), alert, watchlist entry, bankroll and prediction position were written through the running app, the server was restarted, and all of them read back. The note was encrypted on disk. The verification rows were then removed.
+
+**Not changed.**
+- Tracked spread and total bets still don't store their line, so they can't be auto-settled. Storing and using it is a behaviour change, kept out of this storage stage.
+- Ledger entries (`ledger_entries`) are still not written: nothing reads them yet.
+- Mock-auth signups in real mode get a `users` row by email, but their sessions still live in memory (mock auth is local-only by design).
+

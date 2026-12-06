@@ -1,6 +1,6 @@
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { getEntitlements } from "@/lib/billing/entitlements";
-import { listAlerts, listAlertEvents } from "@/lib/mock/user-data";
+import { activityUserId, listAlerts, listAlertEvents } from "@/lib/user-activity";
 import { EmptyState, Panel, PanelHeader } from "@/components/ui/primitives";
 import { CreateAlertForm } from "@/components/alerts/create-alert-form";
 import { AlertControls } from "@/components/alerts/alert-controls";
@@ -13,10 +13,11 @@ const STATUS_TONE: Record<string, string> = {
 
 export default async function AlertsPage({ searchParams }: { searchParams: { create?: string; subjectId?: string; subjectLabel?: string } }) {
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
-  const alerts = listAlerts(session.userId);
+  const alerts = await listAlerts(userId);
   const activeCount = alerts.filter((a) => a.status === "active").length;
-  const recentEvents = listAlertEvents(session.userId);
+  const recentEvents = await listAlertEvents(userId);
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-4">

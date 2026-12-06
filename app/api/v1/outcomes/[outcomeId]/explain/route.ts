@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
-import { getAiUsageToday, incrementAiUsage } from "@/lib/mock/user-data";
+import { activityUserId, getAiUsageToday, incrementAiUsage } from "@/lib/user-activity";
 import { explainOutcome } from "@/lib/ai/explain";
 import { apiError } from "@/lib/api/error";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
@@ -10,8 +10,9 @@ export async function POST(request: Request, { params }: { params: { outcomeId: 
   const limited = enforceRateLimit(request, "explain");
   if (limited) return limited;
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
-  const used = getAiUsageToday(session.userId);
+  const used = await getAiUsageToday(userId);
 
   if (!hasQuotaRemaining(entitlements.aiExplanationsPerDay, used)) {
     return apiError(
@@ -25,7 +26,7 @@ export async function POST(request: Request, { params }: { params: { outcomeId: 
   const result = await explainOutcome(params.outcomeId);
   if (!result) return apiError("MARKET_STALE", "This outcome could not be resolved.", 404);
 
-  if (!result.cached) incrementAiUsage(session.userId);
+  if (!result.cached) await incrementAiUsage(userId);
 
-  return NextResponse.json({ ...result, quota: { used: getAiUsageToday(session.userId), limit: entitlements.aiExplanationsPerDay } });
+  return NextResponse.json({ ...result, quota: { used: await getAiUsageToday(userId), limit: entitlements.aiExplanationsPerDay } });
 }

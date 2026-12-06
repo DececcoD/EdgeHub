@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
-import { createBet, listBets } from "@/lib/mock/user-data";
+import { activityUserId, countBets, createBet } from "@/lib/user-activity";
 import { validateCsv } from "@/lib/tracker/csv";
 import { parseBody } from "@/lib/api/error";
 import { importCsvSchema } from "@/lib/api/schemas";
@@ -11,13 +11,14 @@ export async function POST(request: Request) {
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
   const parsed = await parseBody(request, importCsvSchema);
   if (!parsed.ok) return parsed.response;
   const { csv } = parsed.body;
 
   const { valid, rejected } = validateCsv(csv);
-  const existingCount = listBets(session.userId).length;
+  const existingCount = await countBets(userId);
   const createdBets = [];
   const skippedForLimit: number[] = [];
 
@@ -27,8 +28,8 @@ export async function POST(request: Request) {
       continue;
     }
     createdBets.push(
-      createBet({
-        userId: session.userId,
+      await createBet({
+        userId,
         eventId: `import_${row.rowNumber}_${Date.now()}`,
         eventLabel: row.eventLabel,
         leagueKey: row.leagueKey,
@@ -38,7 +39,8 @@ export async function POST(request: Request) {
         placedAt: row.placedAt,
         oddsAmerican: row.oddsAmerican,
         stakeAmount: row.stakeAmount,
-        notes: row.notes
+        notes: row.notes,
+        source: "csv_import"
       })
     );
   }

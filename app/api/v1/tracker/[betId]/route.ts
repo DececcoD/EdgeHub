@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
-import { settleTrackedBet } from "@/lib/mock/user-data";
+import { activityUserId, settleTrackedBet } from "@/lib/user-activity";
 import { apiError, parseBody } from "@/lib/api/error";
 import { settleBetSchema } from "@/lib/api/schemas";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
@@ -9,11 +9,12 @@ export async function PATCH(request: Request, { params }: { params: { betId: str
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const parsed = await parseBody(request, settleBetSchema);
   if (!parsed.ok) return parsed.response;
   const body = parsed.body;
 
-  const updated = settleTrackedBet(session.userId, params.betId, body.status, {
+  const updated = await settleTrackedBet(userId, params.betId, body.status, {
     cashOutAmount: body.cashOutAmount,
     cashOutStakePortion: body.cashOutStakePortion,
     closingDecimalOdds: body.closingDecimalOdds

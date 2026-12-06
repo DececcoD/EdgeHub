@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { findOutcome, getFreshnessHealth, listMarkets, listOpportunities } from "@/lib/data-source";
-import { listBets, listWatchlist } from "@/lib/mock/user-data";
+import { activityUserId, listBets, listWatchlist } from "@/lib/user-activity";
 import { roi } from "@/lib/calc/performance";
 import { formatPercentagePoints, formatSignedCurrency, formatSignedPercent } from "@/lib/calc/format";
 import { FreshnessBadge } from "@/components/ui/freshness-badge";
@@ -13,6 +13,7 @@ import { anyGameInProgress } from "@/lib/live/live-scores";
 
 export default async function DashboardPage() {
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const opportunities = (
     await listOpportunities({
       leagueKey: session.preferences.favoriteLeagues[0]
@@ -20,14 +21,14 @@ export default async function DashboardPage() {
   ).slice(0, 8);
   const fallbackOpportunities = opportunities.length ? opportunities : (await listOpportunities()).slice(0, 8);
 
-  const bets = listBets(session.userId);
+  const bets = await listBets(userId);
   const settled = bets.filter((b) => b.status !== "open");
   const totalStaked = settled.reduce((s, b) => s + b.stakeAmount, 0);
   const totalNet = settled.reduce((s, b) => s + b.netProfit, 0);
   const openStake = bets.filter((b) => b.status === "open").reduce((s, b) => s + b.stakeAmount, 0);
 
   const watchlist = (
-    await Promise.all(listWatchlist(session.userId).map((id) => findOutcome(id)))
+    await Promise.all((await listWatchlist(userId)).map((id) => findOutcome(id)))
   ).filter((x): x is NonNullable<typeof x> => x !== null);
 
   // Built from every market, not just ranked opportunities: when odds go

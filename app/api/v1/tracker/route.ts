@@ -1,24 +1,26 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
-import { createBet, listBets } from "@/lib/mock/user-data";
+import { activityUserId, countBets, createBet, listBets } from "@/lib/user-activity";
 import { apiError, parseBody } from "@/lib/api/error";
 import { createBetSchema } from "@/lib/api/schemas";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function GET() {
   const session = await getSessionOrDemo();
-  return NextResponse.json({ data: listBets(session.userId) });
+  const userId = await activityUserId(session);
+  return NextResponse.json({ data: await listBets(userId) });
 }
 
 export async function POST(request: Request) {
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
-  const existing = listBets(session.userId);
+  const existingCount = await countBets(userId);
 
-  if (!hasQuotaRemaining(entitlements.betTrackerLimit, existing.length)) {
+  if (!hasQuotaRemaining(entitlements.betTrackerLimit, existingCount)) {
     return apiError(
       "TRACKER_LIMIT_REACHED",
       `The ${entitlements.label} plan supports up to ${entitlements.betTrackerLimit} tracked bets.`,
@@ -30,8 +32,8 @@ export async function POST(request: Request) {
   if (!parsed.ok) return parsed.response;
   const body = parsed.body;
 
-  const bet = createBet({
-    userId: session.userId,
+  const bet = await createBet({
+    userId,
     eventId: body.eventId,
     eventLabel: body.eventLabel,
     leagueKey: body.leagueKey,

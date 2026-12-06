@@ -158,8 +158,8 @@ export interface TrackedBet {
  * Kalshi/Polymarket positions. Deliberately narrower than TrackedBet: no
  * cash-out states, since neither provider's early-exit mechanics are
  * modeled here (Section 6's cash-out formulas are sportsbook-specific) -
- * a contract either resolves or doesn't. Mock-only, same scope boundary
- * as TrackedBet/AlertDef/watchlist - see lib/mock/user-data.ts.
+ * a contract either resolves or doesn't. Stored like TrackedBet/AlertDef/
+ * watchlist: Postgres in real mode, memory in mock mode (lib/user-activity.ts).
  */
 export type PredictionPositionStatus = "open" | "won" | "lost" | "void";
 

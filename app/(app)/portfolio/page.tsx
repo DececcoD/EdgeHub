@@ -1,12 +1,13 @@
 import { getSessionOrDemo } from "@/lib/auth/session";
-import { listBets } from "@/lib/mock/user-data";
+import { activityUserId, listBets } from "@/lib/user-activity";
 import { clvDecimalRatio, exposureByGroup, maxDrawdown, roi } from "@/lib/calc/performance";
 import { formatSignedCurrency, formatSignedPercent } from "@/lib/calc/format";
 import { EmptyState, Metric, Panel, PanelHeader } from "@/components/ui/primitives";
 
 export default async function PortfolioPage() {
   const session = await getSessionOrDemo();
-  const bets = listBets(session.userId);
+  const userId = await activityUserId(session);
+  const bets = await listBets(userId);
   const settled = bets.filter((b) => b.status === "won" || b.status === "lost" || b.status === "push" || b.status === "void");
   const decisive = settled.filter((b) => b.status === "won" || b.status === "lost");
 

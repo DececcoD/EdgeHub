@@ -104,11 +104,12 @@ async function main() {
   // processes, so an in-memory bus (the default without Redis) can't
   // bridge them. Not fatal either way: a failed/no-op publish shouldn't
   // fail the whole run. Deliberately doesn't call evaluateAlerts()
-  // directly here - alerts live in lib/mock/user-data.ts's in-memory
-  // store, which belongs to the WEB SERVER process, not this CLI;
-  // evaluating them here would only ever see zero alerts. Publishing and
-  // letting the web server's own listener react to it is the only way
-  // this can work at all, once REDIS_URL bridges the two processes.
+  // directly here: evaluation (and its emails and realtime pushes to the
+  // web server's browsers) belongs to the web server's own listener, so
+  // there's exactly one evaluator. Alerts themselves are in Postgres in
+  // real mode (lib/user-activity.ts, sprint stage 6), so the web server sees
+  // them; the tick that triggers evaluation still needs REDIS_URL to cross
+  // from this process to the web server.
   if (recomputeSummary && (recomputeSummary.marketsSnapshotted > 0 || recomputeSummary.outcomesSnapshotted > 0)) {
     try {
       await realtimeBus.publish({

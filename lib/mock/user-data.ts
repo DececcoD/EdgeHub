@@ -1,7 +1,8 @@
 /**
- * Per-user tracker/alert/watchlist state - stands in for `bet_entries`,
- * `ledger_entries`, `alerts`, `watchlists` (Section 8.1) until Postgres is
- * wired up. In-memory only; resets on server restart.
+ * Per-user tracker/alert/watchlist state for MOCK data mode (USE_MOCK_DATA
+ * not "false"). In-memory only; resets on server restart. Real mode uses the
+ * Postgres implementation in lib/db/user-activity.ts (sprint stage 6); callers
+ * go through lib/user-activity.ts and never import this module directly.
  */
 
 import { americanToDecimal, decimalToAmerican } from "../calc/odds";
@@ -66,6 +67,15 @@ export interface CreateBetInput {
   oddsAmerican: number;
   stakeAmount: number;
   notes?: string;
+  /** Where the bet came from - "manual" (default) or "csv_import". */
+  source?: "manual" | "csv_import";
+}
+
+/** An extra audit-trail line recorded alongside a status change, e.g. how a bet was auto-settled. */
+export interface HistoryNote {
+  field: string;
+  from: string;
+  to: string;
 }
 
 export function createBet(input: CreateBetInput): TrackedBet {
@@ -108,7 +118,7 @@ export function settleTrackedBet(
   userId: string,
   betId: string,
   status: BetStatus,
-  opts?: { cashOutAmount?: number; cashOutStakePortion?: number; closingDecimalOdds?: number }
+  opts?: { cashOutAmount?: number; cashOutStakePortion?: number; closingDecimalOdds?: number; historyNote?: HistoryNote; settledBy?: "system" | "user_confirmed" }
 ): TrackedBet | null {
   const list = betsByUser.get(userId);
   const bet = list?.find((b) => b.id === betId);
@@ -123,7 +133,9 @@ export function settleTrackedBet(
     cashOutStakePortion: opts?.cashOutStakePortion
   });
 
-  bet.history.push({ changedAt: new Date().toISOString(), field: "status", from: previousStatus, to: status });
+  const changedAt = new Date().toISOString();
+  bet.history.push({ changedAt, field: "status", from: previousStatus, to: status });
+  if (opts?.historyNote) bet.history.push({ changedAt, ...opts.historyNote });
   bet.status = status;
   bet.netProfit = settled.netProfit;
   bet.returnedAmount = settled.returnedAmount;

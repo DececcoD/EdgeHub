@@ -6,7 +6,7 @@
  * the data-source/mock-store I/O this file does.
  */
 import { listMarkets } from "../data-source";
-import { listBets, settleTrackedBet } from "../mock/user-data";
+import { listBets, settleTrackedBet } from "../user-activity";
 import {
   AUTO_SETTLE_CONFIDENCE_THRESHOLD,
   collectFinalEvents,
@@ -20,8 +20,9 @@ export interface AutoSettleResult {
   pendingReview: SettlementSuggestion[];
 }
 
+/** `userId` is the activity user ID (lib/user-activity.ts activityUserId). */
 export async function runAutoSettlement(userId: string): Promise<AutoSettleResult> {
-  const openBets = listBets(userId).filter((b) => b.status === "open");
+  const openBets = (await listBets(userId)).filter((b) => b.status === "open");
   if (openBets.length === 0) return { autoConfirmed: [], pendingReview: [] };
 
   const leagues = relevantLeagues(openBets);
@@ -36,16 +37,17 @@ export async function runAutoSettlement(userId: string): Promise<AutoSettleResul
     if (!suggestion.suggestedStatus) continue; // no confident-enough signal either way
 
     if (suggestion.confidence >= AUTO_SETTLE_CONFIDENCE_THRESHOLD) {
-      const updated = settleTrackedBet(userId, bet.id, suggestion.suggestedStatus);
-      if (updated) {
-        updated.history.push({
-          changedAt: new Date().toISOString(),
+      // The audit line is recorded with the status change itself (it used to be pushed onto the
+      // returned object afterwards, which only ever worked because that object was the in-memory row).
+      const updated = await settleTrackedBet(userId, bet.id, suggestion.suggestedStatus, {
+        settledBy: "system",
+        historyNote: {
           field: "settlement_source",
           from: "manual",
           to: `auto-confirmed (confidence ${suggestion.confidence.toFixed(2)}): ${suggestion.detail}`
-        });
-        autoConfirmed.push(suggestion);
-      }
+        }
+      });
+      if (updated) autoConfirmed.push(suggestion);
     } else {
       pendingReview.push(suggestion);
     }

@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import { findOutcome, getPriceHistory } from "@/lib/data-source";
-import { getBankroll, listWatchlist } from "@/lib/mock/user-data";
+import { activityUserId, getBankroll, listWatchlist } from "@/lib/user-activity";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { decimalToImpliedProbability } from "@/lib/calc/odds";
 import { fairDecimalOdds } from "@/lib/calc/ev";
@@ -24,14 +24,15 @@ export default async function AnalyzerDetailPage({ params }: { params: { outcome
   const { market, outcome } = found;
 
   const session = await getSessionOrDemo();
-  const saved = listWatchlist(session.userId).includes(outcome.outcomeId);
+  const userId = await activityUserId(session);
+  const saved = (await listWatchlist(userId)).includes(outcome.outcomeId);
   const history = await getPriceHistory(outcome.outcomeId);
   const eligibleQuotes = outcome.quotes.filter((q) => q.freshness === "current" || q.freshness === "aging");
 
   const pImplied = outcome.bestQuote ? decimalToImpliedProbability(outcome.bestQuote.decimalOdds) : null;
   const fairOdds = outcome.consensus ? fairDecimalOdds(outcome.consensus.probability) : null;
 
-  const bankroll = getBankroll(session.userId);
+  const bankroll = await getBankroll(userId);
   const stake =
     bankroll?.kellySizingEnabled && outcome.consensus && outcome.bestQuote
       ? suggestStake({

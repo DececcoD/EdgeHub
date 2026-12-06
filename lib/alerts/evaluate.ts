@@ -9,15 +9,13 @@
  * is what actually closes the local-vs-remote-tick gap, rather than
  * calling this from every place that can publish a tick.
  *
- * Alerts themselves are always mock (lib/mock/user-data.ts) regardless of
- * USE_MOCK_DATA/AUTH_PROVIDER - the ingestion swap never extended to
- * per-user activity data (tracker/alerts/watchlist), only market data. This
- * evaluator reads odds through lib/data-source.ts (so it's correct in
- * either mode) but reads/writes alerts only through the mock store.
+ * Odds come through lib/data-source.ts and alerts through lib/user-activity.ts,
+ * so both follow USE_MOCK_DATA: in real mode alerts, their last-triggered
+ * time and their fired-event history are in Postgres (sprint stage 6) and
+ * survive restarts; in mock mode they stay in memory as before.
  */
 import { findOutcome, getPriceHistory } from "../data-source";
-import { getUserById } from "../auth/user-store";
-import { listAllActiveAlerts, markAlertTriggered, recordAlertEvent, setAlertStatus } from "../mock/user-data";
+import { getUserContact, listAllActiveAlerts, markAlertTriggered, recordAlertEvent, setAlertStatus } from "../user-activity";
 import { decimalToImpliedProbability, americanToDecimal } from "../calc/odds";
 import { realtimeBus } from "../realtime/bus";
 import { sendAlertEmail } from "../notifications/email";
@@ -105,8 +103,7 @@ function isWithinCooldown(alert: AlertDef, now: Date): boolean {
  * deliver later" implementation. Evaluated in the alert owner's own
  * timezone preference, falling back to UTC if unset.
  */
-function isWithinQuietHours(alert: AlertDef, now: Date): boolean {
-  const timezone = getUserById(alert.userId)?.preferences.timezone ?? "UTC";
+function isWithinQuietHours(alert: AlertDef, now: Date, timezone: string): boolean {
   let localTime: string;
   try {
     localTime = new Intl.DateTimeFormat("en-US", { timeZone: timezone, hour: "2-digit", minute: "2-digit", hour12: false }).format(now);
@@ -121,7 +118,7 @@ function isWithinQuietHours(alert: AlertDef, now: Date): boolean {
 }
 
 export async function evaluateAlerts(now: Date = new Date()): Promise<{ fired: number; evaluated: number }> {
-  const alerts = listAllActiveAlerts();
+  const alerts = await listAllActiveAlerts();
   let fired = 0;
 
   for (const alert of alerts) {
@@ -129,15 +126,16 @@ export async function evaluateAlerts(now: Date = new Date()): Promise<{ fired: n
 
     const result = await evaluateCondition(alert, now);
     if (!result?.fired) continue;
-    if (isWithinQuietHours(alert, now)) continue; // condition met, but suppressed for now - not recorded, not re-checked until it re-fires after quiet hours
+    const contact = await getUserContact(alert.userId);
+    if (isWithinQuietHours(alert, now, contact?.timezone ?? "UTC")) continue; // condition met, but suppressed for now - not recorded, not re-checked until it re-fires after quiet hours
 
-    markAlertTriggered(alert.userId, alert.id, now.toISOString());
+    await markAlertTriggered(alert.userId, alert.id, now.toISOString());
     if (alert.conditionType === "start_reminder") {
       // One-shot by nature - re-arming it would just repeat the same reminder every tick until the event starts.
-      setAlertStatus(alert.userId, alert.id, "expired");
+      await setAlertStatus(alert.userId, alert.id, "expired");
     }
 
-    recordAlertEvent(alert.userId, {
+    await recordAlertEvent(alert.userId, {
       alertId: alert.id,
       subjectLabel: alert.subjectLabel,
       conditionType: alert.conditionType,
@@ -157,10 +155,9 @@ export async function evaluateAlerts(now: Date = new Date()): Promise<{ fired: n
     // PRD 10.2: "Channels: in-app and email at MVP" - previously
     // decorative, since nothing here ever branched on `channel`.
     if (alert.channel === "email") {
-      const user = getUserById(alert.userId);
-      if (user) {
+      if (contact) {
         await sendAlertEmail({
-          to: user.email,
+          to: contact.email,
           subjectLabel: alert.subjectLabel,
           message: result.message,
           triggeredAt: now.toISOString()

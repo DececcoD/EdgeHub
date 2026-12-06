@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { activityUserId } from "@/lib/user-activity";
 import { runAutoSettlement } from "@/lib/tracker/auto-settle";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 
@@ -16,6 +17,7 @@ export async function POST(request: Request) {
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
   const session = await getSessionOrDemo();
-  const result = await runAutoSettlement(session.userId);
+  const userId = await activityUserId(session);
+  const result = await runAutoSettlement(userId);
   return NextResponse.json({ data: result });
 }

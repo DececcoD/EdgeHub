@@ -1,22 +1,24 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
-import { createAlert, listAlerts } from "@/lib/mock/user-data";
+import { activityUserId, createAlert, listAlerts } from "@/lib/user-activity";
 import { apiError, parseBody } from "@/lib/api/error";
 import { createAlertSchema } from "@/lib/api/schemas";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function GET() {
   const session = await getSessionOrDemo();
-  return NextResponse.json({ data: listAlerts(session.userId) });
+  const userId = await activityUserId(session);
+  return NextResponse.json({ data: await listAlerts(userId) });
 }
 
 export async function POST(request: Request) {
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
-  const active = listAlerts(session.userId).filter((a) => a.status === "active");
+  const active = (await listAlerts(userId)).filter((a) => a.status === "active");
 
   if (!hasQuotaRemaining(entitlements.activeAlertLimit, active.length)) {
     return apiError("ALERT_LIMIT_REACHED", `The ${entitlements.label} plan supports up to ${entitlements.activeAlertLimit} active alerts.`, 429);
@@ -36,8 +38,8 @@ export async function POST(request: Request) {
       ? body.subjectId
       : `custom_${body.subjectLabel.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40)}_${Date.now()}`;
 
-  const alert = createAlert({
-    userId: session.userId,
+  const alert = await createAlert({
+    userId,
     subjectLabel: body.subjectLabel,
     subjectType: body.subjectType,
     subjectId,

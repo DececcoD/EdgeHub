@@ -209,3 +209,61 @@ Partial rollbacks without a revert:
 
 - **2026-12-06**: added; committed with founder approval (not pushed).
 
+---
+
+# Revert log - user activity persisted in Postgres (sprint stage 6, 2026-12-06)
+
+## Restore points
+
+- Git tag `pre-user-activity-persistence` = `ee57f02` (the commit before this change).
+- Database backup taken before the migration: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-user-activity-20261206-0133.dump` (SHA-256 `1e6e6471...c99d2e5`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Migration (additive) | `prisma/schema.prisma`, `prisma/migrations/20261206070000_user_activity_persistence/migration.sql` |
+| Postgres store | `lib/db/user-activity.ts` (new), integration test `lib/db/user-activity.integration.test.ts` (new) |
+| Seam | `lib/user-activity.ts` (new) and its test; `lib/data-source.ts` (bankroll moved to the seam) |
+| Note encryption | `lib/security/notes-crypto.ts` (new) and its test; `NOTES_ENCRYPTION_KEY` in `.env.example`; the local `.env` gained a generated key (not in git) |
+| Callers | 7 pages and 11 API routes under `app/`; `lib/alerts/evaluate.ts`; `lib/tracker/auto-settle.ts` |
+| In-memory store | `lib/mock/user-data.ts` (history note and bet source; behaviour unchanged) |
+| Rollback SQL | `scripts/rollback-user-activity-persistence.sql` (new) |
+| Docs | `README.md`, `lib/types.ts` comment, `scripts/ingest.ts` comment |
+
+## Rollback options
+
+### A. Revert the code, keep the data (recommended)
+
+```sh
+git revert --no-commit <stage-6 commit>
+npx prisma generate && npm run build   # then restart `npm run start`
+```
+
+The migration only added tables and columns, and the old code ignores them, so this is safe. Anything users saved stays in the database for a later re-apply. User activity goes back to memory (lost on restart), as before.
+
+### B. Switch to memory without a code change
+
+Set `USE_MOCK_DATA="true"`. That switches market data to mock too, so it only suits a demo.
+
+### C. Also return the schema to exactly what it was
+
+After option A:
+
+```sh
+# back up first - this deletes everything saved in the new tables/columns
+docker exec edgehub-db-1 pg_dump -U edgehub -d edgehub -Fc -f /tmp/before-rollback.dump
+# refuses unless confirmed when user rows exist:
+(echo "SET edgehub.confirm_drop_user_activity = 'yes';"; cat scripts/rollback-user-activity-persistence.sql) | docker exec -i edgehub-db-1 psql -U edgehub -d edgehub -v ON_ERROR_STOP=1
+```
+
+*Verified on the scratch copy:* the script refused while 9 user rows existed. With confirmation, the resulting schema was byte-identical to the pre-migration dump, and odds history was untouched (14,324 snapshots).
+
+### D. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written after 01:33 ET on 2026-12-06, including odds and live scores, so prefer A or C.
+
+## Change log
+
+- **2026-12-06**: migration applied to the local database at about 01:45 ET; code committed with founder approval (not pushed).
+

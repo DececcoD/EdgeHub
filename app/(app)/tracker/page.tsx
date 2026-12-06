@@ -1,6 +1,6 @@
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { getEntitlements } from "@/lib/billing/entitlements";
-import { listBets } from "@/lib/mock/user-data";
+import { activityUserId, listBets } from "@/lib/user-activity";
 import { formatSignedCurrency } from "@/lib/calc/format";
 import { EmptyState, Panel, PanelHeader } from "@/components/ui/primitives";
 import { CreateBetForm } from "@/components/tracker/create-bet-form";
@@ -20,8 +20,9 @@ const STATUS_TONE: Record<string, string> = {
 
 export default async function TrackerPage() {
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
-  const bets = listBets(session.userId);
+  const bets = await listBets(userId);
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">

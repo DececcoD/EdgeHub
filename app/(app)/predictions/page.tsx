@@ -2,7 +2,7 @@ import { listPredictionMarkets } from "@/lib/data-source";
 import { matchPredictionMarkets } from "@/lib/predictions/matching";
 import { formatProbability, formatSignedCurrency } from "@/lib/calc/format";
 import { getSessionOrDemo } from "@/lib/auth/session";
-import { listPredictionPositions } from "@/lib/mock/user-data";
+import { activityUserId, listPredictionPositions } from "@/lib/user-activity";
 import { EmptyState, Panel, PanelHeader } from "@/components/ui/primitives";
 import { CreatePositionForm } from "@/components/predictions/create-position-form";
 import { SettlePositionControls } from "@/components/predictions/settle-position-controls";
@@ -27,9 +27,10 @@ function statusLabel(status: NormalizedPredictionMarket["status"]): string {
 
 export default async function PredictionsPage() {
   const session = await getSessionOrDemo();
+  const userId = await activityUserId(session);
   const markets = await listPredictionMarkets();
   const { matched, unmatched } = matchPredictionMarkets(markets);
-  const positions = listPredictionPositions(session.userId);
+  const positions = await listPredictionPositions(userId);
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">

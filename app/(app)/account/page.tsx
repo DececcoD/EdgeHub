@@ -3,11 +3,12 @@ import { PreferencesForm } from "@/components/account/preferences-form";
 import { PlanSelector } from "@/components/account/plan-selector";
 import { BankrollForm } from "@/components/account/bankroll-form";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
-import { getBankroll } from "@/lib/mock/user-data";
+import { activityUserId, getBankroll } from "@/lib/user-activity";
 
 export default async function AccountPage() {
   const session = await getSessionOrDemo();
-  const bankroll = getBankroll(session.userId);
+  const userId = await activityUserId(session);
+  const bankroll = await getBankroll(userId);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
