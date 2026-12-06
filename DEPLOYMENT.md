@@ -154,7 +154,8 @@ non-interactively in CI) - neither `eslint` nor `eslint-config-next` were
 even installed. Fixed by installing both (pinned to `eslint@8` +
 `eslint-config-next@14.2.35`, matching the Next version - Next 14's
 "Strict" preset needs ESLint 8's classic config format, not 9's flat
-config) and adding `.eslintrc.json` (`{ "extends": "next/core-web-vitals" }`)
+config; since sprint stage 7, 2026-12-06, `eslint-config-next@15.5.29`
+with the same ESLint 8 setup) and adding `.eslintrc.json` (`{ "extends": "next/core-web-vitals" }`)
 directly rather than answering the interactive prompt. That surfaced 24
 real `react/no-unescaped-entities` errors (raw `'`/`"` inside JSX text
 across 11 files, mostly this project's own quoted phrases like "lock" and

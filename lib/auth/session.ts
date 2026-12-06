@@ -27,8 +27,9 @@ export const SESSION_COOKIE_OPTIONS = {
 
 const IS_CLERK = process.env.AUTH_PROVIDER === "clerk";
 
-function getMockSession(): MockSession | null {
-  const userId = cookies().get(SESSION_COOKIE)?.value;
+async function getMockSession(): Promise<MockSession | null> {
+  // cookies() is async from Next 15 on (sync access was removed from the request APIs).
+  const userId = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!userId) return null;
   const user = getUserById(userId);
   if (!user) return null;

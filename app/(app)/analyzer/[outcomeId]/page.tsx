@@ -18,8 +18,9 @@ import { LiveGamePanel } from "@/components/ui/live-game";
 import { LiveScoreRefresh } from "@/components/realtime/live-score-refresh";
 import { anyGameInProgress } from "@/lib/live/live-scores";
 
-export default async function AnalyzerDetailPage({ params }: { params: { outcomeId: string } }) {
-  const found = await findOutcome(params.outcomeId);
+export default async function AnalyzerDetailPage({ params }: { params: Promise<{ outcomeId: string }> }) {
+  const { outcomeId } = await params; // a Promise from Next 15 on
+  const found = await findOutcome(outcomeId);
   if (!found) notFound();
   const { market, outcome } = found;
 

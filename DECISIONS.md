@@ -266,3 +266,39 @@ Approved by the founder as stage 6 of the "Trustworthy Numbers, Durable Data" sp
 - Ledger entries (`ledger_entries`) are still not written: nothing reads them yet.
 - Mock-auth signups in real mode get a `users` row by email, but their sessions still live in memory (mock auth is local-only by design).
 
+## Engineering decision: dependency security upgrade (sprint stage 7, 2026-12-06)
+
+Approved by the founder as stage 7 of the "Trustworthy Numbers, Durable Data" sprint (audit §7 #1).
+
+**Before.** `npm audit --omit=dev` reported 6 advisories: 1 critical, 3 high, 2 moderate. Next.js 14.2.35 alone was affected by 26 advisories, including:
+- unauthenticated remote code execution on Windows-hosted servers (GHSA-p293-qw3h-jr36), which matches how this app runs today
+- remote code execution through the image optimizer
+- server-side request forgery in Server Actions and rewrites
+- several denial-of-service issues
+
+Other affected packages: zod 3 (memory exhaustion, high), Next's bundled postcss (file read, high), source-map-js, and glob/minimatch through Sentry's build plugin.
+
+**Decision.**
+1. **Next.js 14.2.35 -> 15.5.29.** No patched 14.x exists (14.2.35 is the last; every advisory's fixed range is on the 15.5 line). 15.5.29 is above every advisory range and is the smallest jump that clears them; 16.x would add unrelated breaking changes.
+   - **React stays 18.3.1**, which Next 15 still accepts.
+   - **Clerk stays 6.39.7** (it supports Next 15), avoiding Clerk 7's API change.
+   - **Code changes:**
+     - `cookies()`, route `params` and page `searchParams` are now awaited (`lib/auth/session.ts`, 5 dynamic route/page files, 3 list pages). In route handlers the await sits after the rate-limit check, which stays first.
+     - `experimental.instrumentationHook` removed (the hook is on by default in Next 15); `typedRoutes` moved to the top level.
+2. **zod 3.25.76 -> 4.6.7.** The only fixed line. The schemas use APIs that still work in v4. Error details now come from `z.flattenError`.
+   - The response format (`code`, `message`, `details`) is unchanged.
+   - Default message wording changed, for example "Invalid input: expected string, received undefined" instead of "Required".
+3. **Sentry 11.0.0 -> 11.23.0** (minor), which moves its build plugin to a fixed glob/minimatch.
+4. **postcss pinned via npm `overrides`.** Next 15.5.29 still bundles postcss 8.4.31, so `overrides.next.postcss = "$postcss"` makes it use the project's postcss 8.5.34 (same major, compatible).
+5. **`npm audit fix`, non-breaking only**, for development tools (cross-spawn, minimatch, typescript-eslint and others).
+
+**After.**
+- `npm audit --omit=dev`: **0 vulnerabilities.**
+- Full audit: 11 left (2 critical, 1 high, 8 moderate), all development-only tooling that never ships in the production build:
+  - **Vitest 2.1.9 and its toolchain** (vite, esbuild, tinypool). The critical ones need the Vitest UI server or attacker-controlled worker options, neither of which is used. The fix is Vitest 5, a major upgrade.
+  - **ESLint 8's file cache chain** (glob, rimraf, flat-cache). The fix is ESLint 10, also major; `next lint` is deprecated in 15.5 and the move to the ESLint CLI goes with it.
+
+  Both are recommended as their own small follow-up, kept out of this production-security stage.
+
+Audit snapshots before and after are in `C:\Users\decec\Desktop\EdgeHub-backups\npm-audit-*-stage7-20261206.json`.
+

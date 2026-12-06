@@ -11,7 +11,12 @@ const STATUS_TONE: Record<string, string> = {
   expired: "text-paper-muted dark:text-ink-muted"
 };
 
-export default async function AlertsPage({ searchParams }: { searchParams: { create?: string; subjectId?: string; subjectLabel?: string } }) {
+export default async function AlertsPage({
+  searchParams: searchParamsPromise
+}: {
+  searchParams: Promise<{ create?: string; subjectId?: string; subjectLabel?: string }>;
+}) {
+  const searchParams = await searchParamsPromise; // a Promise from Next 15 on
   const session = await getSessionOrDemo();
   const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);

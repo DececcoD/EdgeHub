@@ -267,3 +267,37 @@ docker exec edgehub-db-1 pg_dump -U edgehub -d edgehub -Fc -f /tmp/before-rollba
 
 - **2026-12-06**: migration applied to the local database at about 01:45 ET; code committed with founder approval (not pushed).
 
+---
+
+# Revert log - dependency security upgrade (sprint stage 7, 2026-12-06)
+
+No database change.
+
+## Restore point
+
+Git tag `pre-dependency-security` = `923d4b5` (the commit before this change).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Versions | `package.json`, `package-lock.json`: next 15.5.29, eslint-config-next 15.5.29, zod 4.6.7, @sentry/nextjs 11.23.0, postcss 8.5.34 + `overrides.next.postcss`; non-breaking `npm audit fix` updates to development tools |
+| Async request APIs (Next 15) | `lib/auth/session.ts`; `app/(app)/{alerts,markets,opportunities}/page.tsx`; `app/(app)/analyzer/[outcomeId]/page.tsx`; `app/api/v1/{alerts/[alertId],outcomes/[outcomeId]/explain,predictions/positions/[positionId],tracker/[betId]}/route.ts` |
+| Config | `next.config.mjs` (instrumentation flag removed, `typedRoutes` top-level) |
+| zod 4 | `lib/api/error.ts` (`z.flattenError`) |
+| Docs | `README.md`, `DEPLOYMENT.md`, `DECISIONS.md` |
+
+## Rollback
+
+```sh
+git revert --no-commit <stage-7 commit>
+npm ci            # reinstalls exactly the old lockfile (stop the app and the ESPN watcher first: postinstall regenerates Prisma)
+npm run build     # then restart `npm run start`
+```
+
+This reinstates the advisories listed in DECISIONS.md, including the critical remote-code-execution issue on Windows-hosted servers. Treat it as temporary.
+
+## Change log
+
+- **2026-12-06**: upgraded; committed with founder approval (not pushed).
+

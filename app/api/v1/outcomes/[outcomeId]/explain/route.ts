@@ -6,9 +6,10 @@ import { explainOutcome } from "@/lib/ai/explain";
 import { apiError } from "@/lib/api/error";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 
-export async function POST(request: Request, { params }: { params: { outcomeId: string } }) {
+export async function POST(request: Request, { params }: { params: Promise<{ outcomeId: string }> }) {
   const limited = enforceRateLimit(request, "explain");
   if (limited) return limited;
+  const { outcomeId } = await params; // a Promise from Next 15 on
   const session = await getSessionOrDemo();
   const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
@@ -23,7 +24,7 @@ export async function POST(request: Request, { params }: { params: { outcomeId: 
     );
   }
 
-  const result = await explainOutcome(params.outcomeId);
+  const result = await explainOutcome(outcomeId);
   if (!result) return apiError("MARKET_STALE", "This outcome could not be resolved.", 404);
 
   if (!result.cached) await incrementAiUsage(userId);

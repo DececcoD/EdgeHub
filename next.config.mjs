@@ -4,14 +4,10 @@ import { withSentryConfig } from "@sentry/nextjs/config";
 const nextConfig = {
   reactStrictMode: true,
   output: "standalone", // Docker (see Dockerfile) copies just this trimmed output, not the full node_modules tree.
-  experimental: {
-    typedRoutes: false,
-    // Still an experimental flag on this pinned Next 14.2.35 (confirmed via
-    // the installed package's config-shared.js - instrumentationHook
-    // defaults to false at this version). Needed for instrumentation.ts's
-    // register() hook (Sentry init) to run at all.
-    instrumentationHook: true
-  },
+  // instrumentation.ts's register() hook (Sentry init) is on by default from
+  // Next 15; the old experimental.instrumentationHook flag was removed in the
+  // stage 7 upgrade (Next 14.2.35 -> 15.5.29).
+  typedRoutes: false,
   // Section 14 QA pass - baseline security headers this app had none of
   // before. CSP is handled separately (see middleware.ts) since it needs a
   // per-request nonce for Next's inline hydration scripts, which a static

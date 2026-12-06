@@ -13,10 +13,11 @@ import { LiveScoreRefresh } from "@/components/realtime/live-score-refresh";
 import { anyGameInProgress } from "@/lib/live/live-scores";
 
 export default async function OpportunitiesPage({
-  searchParams
+  searchParams: searchParamsPromise
 }: {
-  searchParams: { league?: string; market?: string; q?: string; minEdge?: string };
+  searchParams: Promise<{ league?: string; market?: string; q?: string; minEdge?: string }>;
 }) {
+  const searchParams = await searchParamsPromise; // a Promise from Next 15 on
   const session = await getSessionOrDemo();
   const entitlements = getEntitlements(session.plan);
 

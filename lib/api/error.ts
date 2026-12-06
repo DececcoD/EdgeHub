@@ -1,6 +1,6 @@
 /** Appendix A.2 error contract - shared shape for every API route in the app. */
 import { NextResponse } from "next/server";
-import type { z } from "zod";
+import { z } from "zod";
 
 export function apiError(code: string, message: string, status: number, opts?: { retryable?: boolean; details?: unknown }) {
   return NextResponse.json(
@@ -62,7 +62,7 @@ export async function parseBody<S extends z.ZodType>(
   if (!result.success) {
     const firstIssue = result.error.issues[0];
     const message = firstIssue ? `${firstIssue.path.join(".") || "body"}: ${firstIssue.message}` : "Invalid request body.";
-    return { ok: false, response: apiError("VALIDATION_ERROR", message, 400, { details: result.error.flatten() }) };
+    return { ok: false, response: apiError("VALIDATION_ERROR", message, 400, { details: z.flattenError(result.error) }) };
   }
 
   return { ok: true, body: result.data };
