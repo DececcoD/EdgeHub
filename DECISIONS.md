@@ -342,3 +342,13 @@ No product regressions were found. Three gaps in the test setup were found and c
 
 This is a documentation-only stage: no code change.
 
+
+## Engineering decision: lockfile written for npm 10 (CI fix, 2026-12-06)
+
+**Problem:** the first CI run after the sprint push failed at `npm ci`. The lockfile had been written by npm 11 (Node 24, local machine), but CI and the Dockerfile use Node 20, which ships npm 10. `@sentry/nextjs` 11 bundles `@sentry/cloudflare`, which has an optional peer dependency on vite 6–8; the project has vite 5 (through Vitest 2). npm 11 leaves that optional peer out; npm 10 requires it in the lockfile, so `npm ci` refused to install. The Docker image would have failed the same way.
+
+**Fix:** the lockfile was regenerated in a `node:20` container (`npm install --package-lock-only`). It adds 35 optional packages (a nested vite 8 for `@sentry/cloudflare` and their platform binaries) and changes no installed version. `npm ci` passes on Node 20 and npm 11 accepts the file; `npm audit --omit=dev` shows 0 on both.
+
+**Rule from now on:** after any dependency change, check `npm ci` on Node 20 (or regenerate the lockfile there) until CI and Docker move off Node 20. Node 20 is past end of life; moving both to Node 24 would remove the mismatch and is an open founder decision.
+
+Also removed a duplicated `DEMO_ADMIN_ENABLED` / `TRUSTED_CLIENT_IP_HEADER` block from `.env.example` (introduced in stage 5).
