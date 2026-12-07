@@ -116,3 +116,12 @@ export function ensureDemoUser(): StoredUser {
 
 // Build the demo user immediately so it exists before the first request.
 ensureDemoUser();
+
+/** Account deletion (responsible-gambling stage B). The shared demo fixture is never deleted. */
+export function deleteUser(id: string): boolean {
+  const user = usersById.get(id);
+  if (!user || user.email === DEMO_USER_EMAIL) return false;
+  usersById.delete(id);
+  userIdByEmail.delete(user.email.toLowerCase());
+  return true;
+}

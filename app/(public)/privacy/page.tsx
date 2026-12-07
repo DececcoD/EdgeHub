@@ -16,7 +16,7 @@ export default function PrivacyPage() {
       <h2 className="font-display text-lg font-semibold">What we never collect</h2>
       <p>Sportsbook credentials, payment-account access, or the ability to place a wager on your behalf.</p>
       <h2 className="font-display text-lg font-semibold">Your controls</h2>
-      <p>You can export your tracker history, correct your preferences, or request account deletion from Account at any time.</p>
+      <p>From Account, at any time and on any plan, you can download everything we store about you as one file, correct your preferences, or delete your account. Deletion removes your account and all of its data at once; it can&apos;t be undone.</p>
     </DocPage>
   );
 }

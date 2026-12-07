@@ -455,3 +455,33 @@ seedDemoData();
 // Re-export for convenience in API routes that need the American<->decimal
 // helper alongside these functions.
 export { decimalToAmerican };
+
+// ---------------------------------------------------------------------------
+// Account export and deletion (responsible-gambling stage B, audit M15.03).
+// ---------------------------------------------------------------------------
+
+export function exportUserData(userId: string) {
+  return {
+    trackedBets: listBets(userId),
+    predictionPositions: listPredictionPositions(userId),
+    alerts: listAlerts(userId),
+    alertHistory: listAlertEvents(userId),
+    watchlist: listWatchlist(userId),
+    bankroll: getBankroll(userId),
+    aiUsageToday: getAiUsageToday(userId)
+  };
+}
+
+/** Removes everything this store holds for the user. Returns how many entries went, per kind. */
+export function deleteUserData(userId: string): Record<string, number> {
+  const counts = {
+    trackedBets: betsByUser.get(userId)?.length ?? 0,
+    predictionPositions: predictionPositionsByUser.get(userId)?.length ?? 0,
+    alerts: alertsByUser.get(userId)?.length ?? 0,
+    alertHistory: alertEventsByUser.get(userId)?.length ?? 0,
+    watchlist: watchlistByUser.get(userId)?.length ?? 0,
+    bankroll: bankrollByUser.has(userId) ? 1 : 0
+  };
+  for (const m of [betsByUser, predictionPositionsByUser, alertsByUser, alertEventsByUser, watchlistByUser, bankrollByUser, aiUsageByUser]) m.delete(userId);
+  return counts;
+}

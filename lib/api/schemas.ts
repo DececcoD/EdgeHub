@@ -133,3 +133,8 @@ export const recordConsentSchema = z.object({
   termsAccepted: z.literal(true, { error: "Agree to the Terms and Privacy Policy" }),
   source: z.enum(["signup", "gate"]).default("gate")
 });
+
+// Responsible-gambling stage B (audit M15.03): the user types their email to confirm.
+export const deleteAccountSchema = z.object({
+  confirmEmail: z.string().trim().min(1, "Type your account email to confirm")
+});

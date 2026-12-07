@@ -12,7 +12,7 @@ export default function ResponsibleUsePage() {
       <ul className="list-inside list-disc space-y-1">
         <li>National Council on Problem Gambling helpline: 1-800-522-4700, available 24/7.</li>
         <li>You can set quiet hours on each alert, and your own stake caps and bankroll limits from Account, at any time.</li>
-        <li>You can pause any alert without deleting your tracker history. Pausing or deleting your whole account isn&apos;t available yet.</li>
+        <li>You can pause any alert without deleting your tracker history. You can download all your data or delete your account from Account at any time, on any plan. Pausing your whole account isn&apos;t available yet.</li>
         <li>EdgeHub notification copy never uses urgency, loss-chasing language, or streak framing.</li>
       </ul>
       <p>

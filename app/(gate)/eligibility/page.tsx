@@ -12,6 +12,8 @@ import { readEligibilityRules } from "@/lib/compliance/eligibility";
 import { Panel } from "@/components/ui/primitives";
 import { LogoutButton } from "@/components/nav/logout-button";
 import { EligibilityGate } from "@/components/onboarding/eligibility-gate";
+import { DataControls } from "@/components/account/data-controls";
+import { DEMO_USER_EMAIL } from "@/lib/auth/user-store";
 
 export const metadata = { title: "Confirm eligibility - EdgeHub" };
 export const dynamic = "force-dynamic";
@@ -40,6 +42,9 @@ export default async function EligibilityPage() {
           <LogoutButton />
         </div>
       </Panel>
+      <div className="mt-4">
+        <DataControls email={session.email} isDemo={session.email.toLowerCase() === DEMO_USER_EMAIL} />
+      </div>
     </div>
   );
 }

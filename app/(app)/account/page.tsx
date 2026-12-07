@@ -2,6 +2,8 @@ import { getSessionOrDemo } from "@/lib/auth/session";
 import { PreferencesForm } from "@/components/account/preferences-form";
 import { PlanSelector } from "@/components/account/plan-selector";
 import { BankrollForm } from "@/components/account/bankroll-form";
+import { DataControls } from "@/components/account/data-controls";
+import { DEMO_USER_EMAIL } from "@/lib/auth/user-store";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
 import { activityUserId, getBankroll } from "@/lib/user-activity";
 
@@ -20,6 +22,7 @@ export default async function AccountPage() {
       <PlanSelector currentPlan={session.plan} />
       <PreferencesForm preferences={session.preferences} />
       <BankrollForm bankroll={bankroll} />
+      <DataControls email={session.email} isDemo={session.email.toLowerCase() === DEMO_USER_EMAIL} />
 
       <Panel>
         <PanelHeader title="Responsible use" subtitle="Section 12.2 - self-set limits, no coercive copy" />

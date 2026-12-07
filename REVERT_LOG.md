@@ -374,3 +374,33 @@ Rows of kind `age_jurisdiction`, `terms` and `privacy` would then remain without
 ## Change log
 
 - **2026-12-06**: migration applied to the local database (no existing row changed: 14,324 snapshots, 0 consent rows before and after); committed with founder approval (not pushed).
+
+---
+
+# Revert log - responsible gambling stage B: data export and account deletion (2026-12-06)
+
+Backlog #6, audit M15.03 and §7 #8. **No schema change.**
+
+## Restore point
+
+- Git tag `pre-account-data-controls` = `d74fcc3` (stage A, the commit before this change).
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-account-data-controls-20261206.dump` (sha256 starts `72a531ec`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Export and deletion | new `lib/account/account.ts`, `lib/db/account.ts`; `lib/mock/user-data.ts`, `lib/mock/consent.ts`, `lib/auth/user-store.ts`, `lib/user-activity.ts` (one function each) |
+| API | new `app/api/v1/account/route.ts` (DELETE) and `app/api/v1/account/export/route.ts`; `lib/api/schemas.ts`; `app/api/webhooks/clerk/route.ts` (`user.deleted`) |
+| UI | new `components/account/data-controls.tsx`, shown in `app/(app)/account/page.tsx` and `app/(gate)/eligibility/page.tsx`; copy in `privacy` and `responsible-use` |
+| Tests | `lib/account/*.test.ts`, `lib/db/account.integration.test.ts`, `e2e/account-data.spec.ts`, `lib/compliance/eligibility-coverage.test.ts` (two new exemptions), `scripts/regression-real.ts`, `.github/workflows/ci.yml` |
+
+## Rollback
+
+`git revert --no-commit <stage B commit>`, rebuild and restart. No database step is needed.
+
+Accounts deleted before the rollback cannot be brought back by reverting code. They are gone by design, at the user's request. Only a restore from a backup taken before the deletion would return them, which should not be done without the person's agreement.
+
+## Change log
+
+- **2026-12-06**: implemented and verified; no data changed (`test:real` deletes only its own throwaway account and its audit row); committed with founder approval (not pushed).

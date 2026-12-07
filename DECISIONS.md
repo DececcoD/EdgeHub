@@ -378,3 +378,39 @@ Backlog #6, audit M15.01 and §7 #7. Before this, the age and jurisdiction confi
 **Not in this stage:** geolocation or IP checks (counsel/vendor decision); a free full-data export (stage B; the CSV tracker export is still Pro/Elite-only, which the requirements say safety and privacy features must not be); withdrawal of consent (it becomes account deletion in stage B).
 
 **Process note:** regenerating the Prisma client needed the old real-mode app and the ESPN watcher stopped, since both held its engine file. Both were restarted on the new build afterwards.
+
+## Engineering decision: full data export and account deletion (responsible gambling stage B, 2026-12-06)
+
+Backlog #6, audit M15.03 and §7 #8. Before this, users could export only their tracked bets as CSV (Pro/Elite only), and could not delete their account at all; the privacy page said deletion could be "requested".
+
+**What it does now**
+- **Export:** `GET /api/v1/account/export` returns one JSON file with every row stored about the user, notes decrypted:
+  - profile, plan and subscription status, entitlement, confirmations
+  - bets with legs, settlements and ledger
+  - prediction positions
+  - alerts and their full history
+  - watchlists, saved views, bankroll
+  - AI usage and AI analyses
+  - audit-log actions the user took
+  - Free on every plan. The CSV tracker export remains a Pro/Elite convenience feature; data portability no longer depends on it.
+- **Deletion:** `DELETE /api/v1/account`. The user types their email to confirm. In Postgres, every user-owned row (20 tables) is deleted in one transaction. Admin audit-log rows naming the user as actor are kept with the actor removed, and an `account.deleted` audit row records the event by row ID only, without the email. Market and odds data are never touched. In mock mode the memory stores and the mock sign-in are cleared, and the sign-in cookie is removed.
+- **Refused:**
+  - The shared demo fixture.
+  - A wrong confirmation.
+  - A live Stripe subscription (`active`, `trialing`, `past_due`, `unpaid`): it would keep billing a deleted account, so the user cancels in Billing first.
+- **Both work behind the eligibility gate.** They are exempt from the stage A check, and the `/eligibility` page shows them, so a locked-out user can still take their data or leave.
+- **Clerk:**
+  - After the local data is gone, the Clerk user is deleted through Clerk's API. If that fails, the data stays deleted and the user is told to contact support; signing in again would only create an empty account.
+  - The `user.deleted` webhook now runs the same deletion, for accounts deleted from Clerk's own screen. It leaves the data and flags the account if a Stripe subscription is still live.
+  - Neither path has been run against a real Clerk account (audit #14).
+- **Coverage guard:** `lib/account/account-coverage.test.ts` derives every user-owned model from `prisma/schema.prisma` and fails if one is missing from the export or the deletion. It was shown to fail for a dropped table and for a newly added model.
+
+**Founder decision recorded:** when a self-excluded user deletes their account, a one-way hash of their email is kept so the exclusion survives a new sign-up. Self-exclusion arrives in stage D. `deleteAccount` marks the single place where that step will go; today nothing is kept, because no account can be self-excluded yet.
+
+**Choices**
+- **Hard delete, at once.** No grace period: it is what the user asked for, and the export comes first on the same screen. A grace period or a legal retention schedule (e.g. for tax records) is a counsel question. The deletion code is one function, so a delay could be added around it.
+- **Consent records are deleted with the account.** They are personal data, and after deletion there is no account left to be eligible.
+- **"Ledger entries are immutable"** (schema comment) still holds while the account exists; it does not override deletion at the user's request.
+- **Privacy page** wording now describes the real controls (download, self-service deletion). It stays v1.0 because the change describes controls rather than what is collected, and no real user has agreed to a version yet.
+
+**Real-mode check:** `npm run test:real` signs up a throwaway account, confirms, adds a bet, exports it, deletes the account, and checks that no row remains. It also removes its own `account.deleted` audit row, so the database is left exactly as it was.

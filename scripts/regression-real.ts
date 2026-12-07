@@ -45,10 +45,13 @@ async function guard(name: string, fn: () => Promise<void>) {
   }
 }
 
-async function api(method: string, path: string, body?: unknown) {
+async function api(method: string, path: string, body?: unknown, cookie?: string) {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["content-type"] = "application/json";
+  if (cookie) headers.cookie = cookie;
   const res = await fetch(BASE + path, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers,
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: "manual"
   });
@@ -63,7 +66,7 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 // Everything created, for cleanup.
-const created = { bets: [] as string[], positions: [] as string[], alerts: [] as string[], watchlist: [] as string[], consents: [] as string[] };
+const created = { bets: [] as string[], positions: [] as string[], alerts: [] as string[], watchlist: [] as string[], consents: [] as string[], deletionAudit: [] as string[], throwawayEmail: "" };
 
 async function main() {
   // --- 0. Server and mode ----------------------------------------------------
@@ -238,6 +241,46 @@ async function main() {
     check("bankroll clears", cleared.status === 200 && (await api("GET", "/api/v1/account/bankroll")).json?.data == null);
   });
 
+  // --- 5b. Export and account deletion (responsible-gambling stage B, M15.03) --
+  // Uses a throwaway sign-up, never the demo account; the account deletes itself.
+  await guard("export and deletion", async () => {
+    const demoDelete = await api("DELETE", "/api/v1/account", { confirmEmail: "demo@edgehub.app" });
+    check("demo account deletion refused", demoDelete.status === 400 && demoDelete.json?.code === "DEMO_ACCOUNT", `${demoDelete.status}`);
+    const demoExport = await api("GET", "/api/v1/account/export");
+    check("export works for the demo account", demoExport.status === 200 && demoExport.json?.format === "edgehub-account-export");
+
+    const email = `regression-${Date.now()}@example.invalid`;
+    created.throwawayEmail = email;
+    const signup = await api("POST", "/api/auth/signup", { email });
+    const cookie = (signup.headers.get("set-cookie") ?? "").split(";")[0]!;
+    check("throwaway account signed up", signup.status === 201 && cookie.startsWith("eh_session="), `${signup.status}`);
+    await api("POST", "/api/v1/account/consent", { jurisdiction: "NJ", ageConfirmed: true, termsAccepted: true, source: "signup" }, cookie);
+    const bet = await api("POST", "/api/v1/tracker", { eventId: "evt_regression", eventLabel: "Regression A @ B", leagueKey: "nba", marketType: "moneyline", selectionLabel: "B", sportsbookKey: "fanduel", oddsAmerican: -110, stakeAmount: 10, notes: "regression export" }, cookie);
+    if (bet.json?.data?.id) created.bets.push(bet.json.data.id);
+    const user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    check("throwaway account stored in Postgres", Boolean(user) && bet.status === 201, `${bet.status}`);
+
+    const exp = await api("GET", "/api/v1/account/export", undefined, cookie);
+    check("export: JSON download with the bet (note decrypted) and the confirmations",
+      exp.status === 200 && (exp.headers.get("content-disposition") ?? "").includes("attachment") &&
+      exp.json?.trackedBets?.[0]?.notes === "regression export" && exp.json?.consents?.length === 3 && !exp.text.includes("v1:"));
+
+    const wrong = await api("DELETE", "/api/v1/account", { confirmEmail: "not-me@example.invalid" }, cookie);
+    check("deletion with the wrong email refused", wrong.status === 400 && wrong.json?.code === "CONFIRMATION_MISMATCH");
+    const del = await api("DELETE", "/api/v1/account", { confirmEmail: email }, cookie);
+    check("account deleted", del.status === 200 && del.json?.data?.deleted?.User === 1 && del.json?.data?.deleted?.BetEntry === 1, `${del.status}`);
+    const left = user ? await prisma.$queryRaw<{ n: number }[]>`
+      select ((select count(*) from users where id = ${user.id}) + (select count(*) from bet_entries where "userId" = ${user.id})
+        + (select count(*) from consent_events where "userId" = ${user.id}) + (select count(*) from user_profiles where "userId" = ${user.id}))::int as n` : [{ n: -1 }];
+    check("nothing of the account left in Postgres", left[0]!.n === 0, `${left[0]!.n}`);
+    const audit = user ? await prisma.auditLog.findMany({ where: { action: "account.deleted", objectId: user.id } }) : [];
+    check("deletion recorded in the audit log without the person", audit.length === 1 && audit[0]!.actorId === null);
+    created.deletionAudit.push(...audit.map((a) => a.id));
+    const login = await api("POST", "/api/auth/login", { email });
+    check("deleted account can't sign in", login.status === 404, `${login.status}`);
+    created.bets = created.bets.filter((id) => id !== bet.json?.data?.id); // already gone with the account
+  });
+
   // --- 6. Rate limiting (stage 5) -- last, it uses up the login allowance ------
   await guard("login rate limit", async () => {
     let last = await api("POST", "/api/auth/login", {});
@@ -255,6 +298,16 @@ async function cleanup() {
   for (const id of created.alerts) await api("DELETE", `/api/v1/alerts/${id}`);
   for (const outcomeId of created.watchlist) await api("DELETE", "/api/v1/watchlist", { outcomeId });
   if (created.consents.length) await prisma.consentEvent.deleteMany({ where: { id: { in: created.consents } } });
+  // the throwaway account's own audit row, and the account itself if a check failed before it deleted itself
+  if (created.deletionAudit.length) await prisma.auditLog.deleteMany({ where: { id: { in: created.deletionAudit } } });
+  if (created.throwawayEmail) {
+    const leftover = await prisma.user.findUnique({ where: { email: created.throwawayEmail }, select: { id: true } });
+    if (leftover) {
+      const { deleteUserData } = await import("../lib/db/account");
+      await deleteUserData(leftover.id);
+      await prisma.auditLog.deleteMany({ where: { action: "account.deleted", objectId: leftover.id } });
+    }
+  }
   const left =
     (await prisma.betEntry.count({ where: { id: { in: created.bets } } })) +
     (await prisma.predictionPosition.count({ where: { id: { in: created.positions } } })) +

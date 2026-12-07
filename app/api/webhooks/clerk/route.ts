@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db/prisma";
 import { createFromClerkUser } from "@/lib/db/user-profile";
 import { captureException, captureMessage } from "@/lib/observability/capture";
 import { recordAuditLog } from "@/lib/audit/log";
+import { deleteUserData } from "@/lib/db/account";
 
 export async function POST(request: NextRequest) {
   let event;
@@ -63,10 +64,24 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // user.deleted: intentionally not hard-deleting the local row here.
-    // Section 8.3: "Soft-delete user content where legally appropriate" -
-    // actual retention/deletion policy is a Phase 0 legal decision
-    // (DECISIONS.md item 6), not something to hard-code into a webhook.
+    // user.deleted (responsible-gambling stage B, audit M15.03): the founder
+    // approved hard deletion at the user's request (2026-12-06). This covers a
+    // user deleting their account from Clerk's own profile screen; deleting
+    // from EdgeHub's Account page removes the local data first, so by the time
+    // this arrives there is nothing left and it does nothing. A live Stripe
+    // subscription is left in place and flagged instead: deleting the row
+    // would leave a subscription billing nobody we can find.
+    if (event.type === "user.deleted" && event.data.id) {
+      const local = await prisma.user.findUnique({ where: { clerkUserId: event.data.id }, select: { id: true, subscription: { select: { status: true, stripeSubscriptionId: true } } } });
+      if (local) {
+        const sub = local.subscription;
+        if (sub?.stripeSubscriptionId && ["active", "trialing", "past_due", "unpaid"].includes(sub.status)) {
+          captureMessage("Clerk user.deleted for an account with a live Stripe subscription - local data kept for manual handling", { userId: local.id });
+        } else {
+          await deleteUserData(local.id);
+        }
+      }
+    }
 
     return new Response("OK", { status: 200 });
   } catch (error) {

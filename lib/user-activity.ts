@@ -54,6 +54,11 @@ export async function activityUserId(session: MockSession): Promise<string> {
   return id;
 }
 
+/** After an account is deleted, its cached `users.id` must not be reused for a new sign-up with the same email. */
+export function forgetActivityUser(email: string): void {
+  dbUserIdByEmail.delete(email.toLowerCase());
+}
+
 /** Email + timezone of an activity user ID (alert delivery, quiet hours). */
 export async function getUserContact(userId: string): Promise<{ email: string; timezone: string } | null> {
   if (inPostgres()) return db.getUserContact(userId);

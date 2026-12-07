@@ -42,3 +42,9 @@ export function getConsentState(userId: string): ConsentState {
   }
   return stateFromRecords(listConsents(userId));
 }
+
+export function deleteConsents(userId: string): number {
+  const n = recordsByUser.get(userId)?.length ?? 0;
+  recordsByUser.delete(userId);
+  return n;
+}

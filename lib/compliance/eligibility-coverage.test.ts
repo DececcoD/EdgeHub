@@ -8,13 +8,14 @@
  * - account/consent: it is how a user becomes eligible.
  * - account/billing-portal: someone locked out (e.g. after moving to a state
  *   that isn't allowed) must still be able to cancel a subscription.
- * - tracker/export: and still be able to take their data with them.
+ * - tracker/export, account/export: and still be able to take their data with them.
+ * - account (DELETE): and still be able to delete their account (stage B).
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const EXEMPT = ["account/consent/route.ts", "account/billing-portal/route.ts", "tracker/export/route.ts"];
+const EXEMPT = ["account/consent/route.ts", "account/billing-portal/route.ts", "tracker/export/route.ts", "account/export/route.ts", "account/route.ts"];
 const root = join(process.cwd(), "app/api/v1");
 
 function routeFiles(dir: string): string[] {
