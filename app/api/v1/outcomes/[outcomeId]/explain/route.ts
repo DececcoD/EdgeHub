@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { activityUserId, getAiUsageToday, incrementAiUsage } from "@/lib/user-activity";
 import { explainOutcome } from "@/lib/ai/explain";
@@ -11,6 +12,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ out
   if (limited) return limited;
   const { outcomeId } = await params; // a Promise from Next 15 on
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
   const used = await getAiUsageToday(userId);

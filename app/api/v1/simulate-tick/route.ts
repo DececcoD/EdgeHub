@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { simulateMarketTick } from "@/lib/data-source";
 import { apiError } from "@/lib/api/error";
 import { realtimeBus } from "@/lib/realtime/bus";
@@ -7,6 +9,9 @@ import { enforceRateLimit } from "@/lib/security/rate-limit";
 export async function POST(request: Request) {
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
+  const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   try {
     const result = await simulateMarketTick();
     // Alert evaluation reacts to this publish server-wide, via

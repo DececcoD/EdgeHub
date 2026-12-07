@@ -5,6 +5,7 @@
  */
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { createCheckoutSession } from "@/lib/billing/checkout";
 import { apiError, parseBody } from "@/lib/api/error";
 import { checkoutSchema } from "@/lib/api/schemas";
@@ -18,6 +19,8 @@ export async function POST(request: Request) {
   }
 
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const parsed = await parseBody(request, checkoutSchema);
   if (!parsed.ok) return parsed.response;
   const { plan } = parsed.body;

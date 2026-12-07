@@ -8,6 +8,7 @@
  */
 import { realtimeBus, type RealtimeEvent } from "@/lib/realtime/bus";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { subscribeAlertsToTicks } from "@/lib/alerts/tick-listener";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +31,8 @@ const HEARTBEAT_MS = 20000; // keeps idle proxies/load balancers from timing out
 
 export async function GET() {
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const encoder = new TextEncoder();
   let unsubscribe: (() => void) | null = null;
   let heartbeat: ReturnType<typeof setInterval> | null = null;

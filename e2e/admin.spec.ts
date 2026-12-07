@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { completeEligibilityStep } from "./helpers";
 
 /**
  * lib/auth/require-admin.ts gates /admin on session.role === "admin" - the
@@ -20,8 +21,7 @@ test("a freshly signed-up account (role=user) gets a real 404, not a redirect", 
   const email = `e2e-nonadmin-${Date.now()}@edgehub.app`;
 
   await page.goto("/signup");
-  await page.getByLabel(/I confirm I meet the applicable age/).check();
-  await page.getByRole("button", { name: "Continue" }).click();
+  await completeEligibilityStep(page);
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Continue" }).click();
   await page.getByRole("button", { name: "Continue" }).click();

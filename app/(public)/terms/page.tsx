@@ -1,10 +1,11 @@
 import { DocPage } from "@/components/docs/doc-page";
+import { TERMS_VERSION } from "@/lib/compliance/eligibility"; // the version a user agrees to is recorded with their consent
 
 export const metadata = { title: "Terms - EdgeHub" };
 
 export default function TermsPage() {
   return (
-    <DocPage title="Terms" version="v1.0 (draft - pending counsel review)">
+    <DocPage title="Terms" version={`v${TERMS_VERSION} (draft - pending counsel review)`}>
       <p>
         EdgeHub is a market-intelligence and personal-tracking product. It does not operate a sportsbook or exchange,
         does not accept, route, or execute wagers, and does not custody funds or balances. Outbound links may refer

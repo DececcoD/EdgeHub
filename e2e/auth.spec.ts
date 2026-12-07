@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { completeEligibilityStep } from "./helpers";
 
 /**
  * One test, one page/context, run sequentially - signup, logout, and login
@@ -9,8 +10,7 @@ test("mock auth round trip: signup -> logout -> login -> unknown email rejected"
   const email = `e2e-${Date.now()}@edgehub.app`;
 
   await page.goto("/signup");
-  await page.getByLabel(/I confirm I meet the applicable age/).check();
-  await page.getByRole("button", { name: "Continue" }).click();
+  await completeEligibilityStep(page);
 
   await expect(page.getByText("Create your account")).toBeVisible();
   await page.getByLabel("Email").fill(email);

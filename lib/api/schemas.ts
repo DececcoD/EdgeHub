@@ -4,6 +4,7 @@
  * schema and its downstream consumer can never quietly drift apart.
  */
 import { z } from "zod";
+import { JURISDICTION_CODES } from "../compliance/eligibility";
 import { DEFAULT_MAX_BANKROLL_FRACTION } from "../calc/kelly";
 
 export const leagueKeySchema = z.enum(["nfl", "nba", "mlb", "nhl"]);
@@ -121,4 +122,14 @@ export const bankrollSchema = z.object({
     .optional()
     .default(DEFAULT_MAX_BANKROLL_FRACTION),
   kellySizingEnabled: z.boolean().optional().default(false)
+});
+
+// Responsible-gambling stage A (audit M15.01): the age/jurisdiction and
+// policy confirmation. Both boxes must be ticked; literal(true) rejects false
+// and missing alike. The jurisdiction is self-declared.
+export const recordConsentSchema = z.object({
+  jurisdiction: z.enum(JURISDICTION_CODES, { error: "Choose your state, or Outside the United States" }),
+  ageConfirmed: z.literal(true, { error: "Confirm the age requirement" }),
+  termsAccepted: z.literal(true, { error: "Agree to the Terms and Privacy Policy" }),
+  source: z.enum(["signup", "gate"]).default("gate")
 });

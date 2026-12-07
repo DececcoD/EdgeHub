@@ -44,6 +44,7 @@ const PROTECTED_ROUTE_PATTERNS = [
   "/learn(.*)",
   "/account(.*)",
   "/admin(.*)",
+  "/eligibility(.*)", // the consent gate (app/(gate)); needs a session but is outside app/(app)
   "/api/v1(.*)"
 ];
 const isProtectedRoute = createRouteMatcher(PROTECTED_ROUTE_PATTERNS);

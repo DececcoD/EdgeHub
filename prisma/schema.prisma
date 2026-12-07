@@ -120,10 +120,18 @@ model ConsentEvent {
   user           User?     @relation(fields: [userId], references: [id])
   email          String?
   kind           String // "marketing_email" | "terms" | "privacy" | "age_jurisdiction"
-  source         String
+  source         String // "signup" | "gate" (lib/compliance/consent.ts)
   consentedAt    DateTime  @default(now())
   unsubscribedAt DateTime?
+  // Responsible-gambling stage A (audit M15.01, §7 #7): which version of the
+  // terms / privacy policy / eligibility wording was agreed to, the user's
+  // self-declared jurisdiction, and the minimum age they attested to (null
+  // when no minimum age was configured). Append-only: a new agreement is a new row.
+  policyVersion  String?
+  jurisdiction   String?
+  minAgeAttested Int?
 
+  @@index([userId, kind])
   @@map("consent_events")
 }
 

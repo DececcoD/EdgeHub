@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { activityUserId, countBets, createBet, listBets } from "@/lib/user-activity";
 import { apiError, parseBody } from "@/lib/api/error";
@@ -8,6 +9,8 @@ import { enforceRateLimit } from "@/lib/security/rate-limit";
 
 export async function GET() {
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const userId = await activityUserId(session);
   return NextResponse.json({ data: await listBets(userId) });
 }
@@ -16,6 +19,8 @@ export async function POST(request: Request) {
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
   const existingCount = await countBets(userId);

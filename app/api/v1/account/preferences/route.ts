@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { updatePreferences as updateMockPreferences } from "@/lib/auth/user-store";
 import { updatePreferences as updateRealPreferences } from "@/lib/db/user-profile";
 import { apiError, parseBody } from "@/lib/api/error";
@@ -12,6 +13,8 @@ export async function PATCH(request: Request) {
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const parsed = await parseBody(request, updatePreferencesSchema);
   if (!parsed.ok) return parsed.response;
 

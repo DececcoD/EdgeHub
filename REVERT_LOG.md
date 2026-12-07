@@ -324,3 +324,53 @@ Backup taken just before: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-e2
 
 - **2026-12-06**: done; committed with founder approval (not pushed).
 
+
+---
+
+# Revert log - responsible gambling stage A: server-side consent and eligibility (2026-12-06)
+
+Backlog #6, audit M15.01 and §7 #7.
+
+## Restore point
+
+- Git tag `pre-consent-gate` = `dfb087e` (the commit before this change).
+- Database backup taken before the migration: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-consent-gate-20261206.dump` (sha256 starts `c10cb082`, 52 tables).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261207000000_consent_eligibility_fields` adds 3 nullable columns to `consent_events` (`policyVersion`, `jurisdiction`, `minAgeAttested`) and an index on (`userId`, `kind`) |
+| Rules and storage | `lib/compliance/{eligibility,consent,consent-types}.ts`, `lib/db/consent.ts`, `lib/mock/consent.ts` |
+| API | new `app/api/v1/account/consent/route.ts`; a `requireEligibility` guard in every other `app/api/v1` handler except `account/billing-portal` and `tracker/export`; `lib/api/schemas.ts` |
+| Pages | `app/(app)/layout.tsx` (redirect to the gate), new `app/(gate)/eligibility/page.tsx`, `app/(public)/signup/page.tsx`; `terms` and `privacy` pages read their version from code; the privacy page lists the new data |
+| Sign-up | `components/onboarding/{eligibility-form,eligibility-gate,signup-flow,signup-flow-mock,signup-flow-clerk}.tsx` |
+| Middleware | `middleware.ts`: `/eligibility` added to the protected routes |
+| Tests | `lib/compliance/*.test.ts`, `lib/db/consent.integration.test.ts`, `e2e/eligibility.spec.ts`, `e2e/{auth,admin}.spec.ts`, `e2e/helpers.ts`, `scripts/regression-real.ts`, `.github/workflows/ci.yml` |
+| Docs | `.env.example`, `DECISIONS.md`, this file |
+
+## Rollback options
+
+### A. Turn the gate off, keep the records (code only)
+
+`git revert --no-commit <stage A commit>`, rebuild and restart. The three new columns stay in the database; the old code ignores them. Nothing is lost.
+
+### B. Also remove the columns
+
+Only after A, and only if the consent records are no longer needed (they are the evidence that users confirmed eligibility, so check with counsel first):
+
+```sql
+DROP INDEX IF EXISTS "consent_events_userId_kind_idx";
+ALTER TABLE "consent_events" DROP COLUMN "policyVersion", DROP COLUMN "jurisdiction", DROP COLUMN "minAgeAttested";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207000000_consent_eligibility_fields';
+```
+
+Rows of kind `age_jurisdiction`, `terms` and `privacy` would then remain without their version or jurisdiction.
+
+### C. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, including odds, live scores and user activity, so prefer A.
+
+## Change log
+
+- **2026-12-06**: migration applied to the local database (no existing row changed: 14,324 snapshots, 0 consent rows before and after); committed with founder approval (not pushed).

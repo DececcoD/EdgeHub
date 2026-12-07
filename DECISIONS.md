@@ -352,3 +352,29 @@ This is a documentation-only stage: no code change.
 **Rule from now on:** after any dependency change, check `npm ci` on Node 20 (or regenerate the lockfile there) until CI and Docker move off Node 20. Node 20 is past end of life; moving both to Node 24 would remove the mismatch and is an open founder decision.
 
 Also removed a duplicated `DEMO_ADMIN_ENABLED` / `TRUSTED_CLIENT_IP_HEADER` block from `.env.example` (introduced in stage 5).
+
+## Engineering decision: server-side consent and eligibility (responsible gambling stage A, 2026-12-06)
+
+Backlog #6, audit M15.01 and §7 #7. Before this, the age and jurisdiction confirmation was a browser checkbox the server never saw, and the `consent_events` table had no writer.
+
+**What it does now**
+- **Recorded:** at sign-up (both the mock and the Clerk flow), the user declares a state and ticks an age confirmation and a Terms/Privacy agreement. The server stores three `consent_events` rows: `age_jurisdiction` (with jurisdiction and the attested minimum age), `terms` and `privacy`, each with the policy version and the time. Append-only: confirming again adds rows; the newest of each kind counts.
+- **Enforced on the server:**
+  - Every page in `app/(app)` redirects to `/eligibility` until the user has a current confirmation.
+  - Every `/api/v1` handler returns `403 ELIGIBILITY_REQUIRED`. A coverage test fails the build if a handler skips the check.
+  - It is re-evaluated per request against the current rules, so a policy version bump or a tightened rule takes effect immediately.
+- **Exempt from the check, on purpose:** the consent route itself; the billing portal (someone locked out must still be able to cancel); the tracker export (and take their data).
+
+**Founder decisions taken with the recommended defaults** (the founder asked to start stage A without answering them; both are reversible settings or one-line changes):
+1. *Collect a self-declared state now:* yes, stored; no state is refused until counsel provides a list.
+2. *Existing accounts:* confirm at the next login. Effect locally: the demo account in real-data mode is sent to `/eligibility` once.
+
+**Rules are settings, not code:** `ELIGIBILITY_MIN_AGE` and `ELIGIBILITY_ALLOWED_JURISDICTIONS`, both empty by default. With no minimum age the wording is "I meet the applicable age requirement where I live". A malformed value raises an error instead of being ignored, because dropping a rule silently is the unsafe failure. No date of birth or ID is collected (data minimization); this is self-attestation, not verification. Real age or identity verification would need a vendor and a counsel decision.
+
+**Policy versions** (`TERMS_VERSION`, `PRIVACY_VERSION`, `ELIGIBILITY_VERSION` in `lib/compliance/eligibility.ts`) are shown on the Terms and Privacy pages from the same constant, so the version a user agrees to is the one displayed. Bumping one sends every user back through the gate. The privacy page now lists the self-declared state and confirmations; it stays v1.0 because no one had agreed to any version yet (0 consent rows).
+
+**Where records live:** Postgres whenever data is real (`USE_MOCK_DATA="false"`) or auth is real (Clerk), so a real person's agreement survives restarts. Memory only in the mock prototype, where the shared demo fixture counts as confirmed so the prototype stays browsable. No fallback between the two.
+
+**Not in this stage:** geolocation or IP checks (counsel/vendor decision); a free full-data export (stage B; the CSV tracker export is still Pro/Elite-only, which the requirements say safety and privacy features must not be); withdrawal of consent (it becomes account deletion in stage B).
+
+**Process note:** regenerating the Prisma client needed the old real-mode app and the ESPN watcher stopped, since both held its engine file. Both were restarted on the new build afterwards.

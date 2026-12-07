@@ -12,7 +12,9 @@
  *   - the round trips write through the API as the demo account, and every
  *     row created is deleted again by ID at the end, even on failure.
  *     Rows that existed before are never touched. A bankroll that already
- *     exists is checked by reading it only, never overwritten.
+ *     exists is checked by reading it only, never overwritten. If the demo
+ *     account has no eligibility confirmation, the script records one to
+ *     get past the gate and deletes it again by ID (stage A).
  *   - It calls no paid service: not the AI explanation endpoint (a paid call
  *     with a real key), and not The Odds API (no ingestion).
  * Refuses to run unless the server reports real mode.
@@ -61,7 +63,7 @@ async function api(method: string, path: string, body?: unknown) {
 }
 
 // Everything created, for cleanup.
-const created = { bets: [] as string[], positions: [] as string[], alerts: [] as string[], watchlist: [] as string[] };
+const created = { bets: [] as string[], positions: [] as string[], alerts: [] as string[], watchlist: [] as string[], consents: [] as string[] };
 
 async function main() {
   // --- 0. Server and mode ----------------------------------------------------
@@ -95,6 +97,34 @@ async function main() {
     check("no duplicate markets or outcomes", row.dup_markets === 0 && row.dup_outcomes === 0, `markets ${row.dup_markets}, outcomes ${row.dup_outcomes}`);
     check("legacy mixed-line markets stay suspended", row.active_legacy === 0, `${row.active_legacy} active`);
     check(`odds history not deleted (>= ${SNAPSHOT_FLOOR} snapshots)`, row.snapshots >= SNAPSHOT_FLOOR, `${row.snapshots}`);
+  });
+
+  // --- 1b. Eligibility gate (responsible-gambling stage A, M15.01) -----------
+  // Runs before the pages and round trips, which need an eligible account.
+  // If the demo account has no current confirmation, this checks the gate
+  // turns it away, then records a confirmation through the API so the rest
+  // can run - and deletes those rows by ID at the end, leaving it as it was.
+  await guard("eligibility gate", async () => {
+    const before = await api("GET", "/api/v1/account/consent");
+    check("consent status readable without being eligible", before.status === 200 && typeof before.json?.data?.eligible === "boolean", `${before.status}`);
+    if (!before.json?.data?.eligible) {
+      const page = await api("GET", "/dashboard");
+      check("signed-in page redirects to /eligibility until confirmed", page.status === 307 && (page.headers.get("location") ?? "").endsWith("/eligibility"), `${page.status} ${page.headers.get("location")}`);
+      const tracker = await api("GET", "/api/v1/tracker");
+      check("account API refuses with 403 ELIGIBILITY_REQUIRED", tracker.status === 403 && tracker.json?.code === "ELIGIBILITY_REQUIRED", `${tracker.status}`);
+      check("gate page renders", (await api("GET", "/eligibility")).status === 200);
+      const bad = await api("POST", "/api/v1/account/consent", { jurisdiction: "NJ", ageConfirmed: true, termsAccepted: false });
+      check("unticked terms box -> 400, nothing recorded", bad.status === 400);
+      const ok = await api("POST", "/api/v1/account/consent", { jurisdiction: "NJ", ageConfirmed: true, termsAccepted: true, source: "gate" });
+      check("confirmation recorded (201, three rows)", ok.status === 201 && ok.json?.data?.length === 3, `${ok.status}`);
+      for (const r of ok.json?.data ?? []) created.consents.push(r.id);
+      const rows = await prisma.consentEvent.findMany({ where: { id: { in: created.consents } } });
+      check("stored in Postgres with versions and jurisdiction", rows.length === 3 && rows.every((r) => r.policyVersion) && rows.some((r) => r.kind === "age_jurisdiction" && r.jurisdiction === "NJ"));
+    }
+    const after = await api("GET", "/api/v1/account/consent");
+    check("account is eligible", after.json?.data?.eligible === true);
+    const gate = await api("GET", "/eligibility");
+    check("gate sends an eligible user on to /dashboard", gate.status === 307 && (gate.headers.get("location") ?? "").endsWith("/dashboard"), `${gate.status}`);
   });
 
   // --- 2. Pages --------------------------------------------------------------
@@ -224,10 +254,12 @@ async function cleanup() {
   if (created.positions.length) await prisma.predictionPosition.deleteMany({ where: { id: { in: created.positions } } });
   for (const id of created.alerts) await api("DELETE", `/api/v1/alerts/${id}`);
   for (const outcomeId of created.watchlist) await api("DELETE", "/api/v1/watchlist", { outcomeId });
+  if (created.consents.length) await prisma.consentEvent.deleteMany({ where: { id: { in: created.consents } } });
   const left =
     (await prisma.betEntry.count({ where: { id: { in: created.bets } } })) +
-    (await prisma.predictionPosition.count({ where: { id: { in: created.positions } } }));
-  console.log(`cleanup: removed ${created.bets.length} bet(s), ${created.positions.length} position(s); ${left} left behind`);
+    (await prisma.predictionPosition.count({ where: { id: { in: created.positions } } })) +
+    (await prisma.consentEvent.count({ where: { id: { in: created.consents } } }));
+  console.log(`cleanup: removed ${created.bets.length} bet(s), ${created.positions.length} position(s), ${created.consents.length} consent row(s); ${left} left behind`);
 }
 
 main()

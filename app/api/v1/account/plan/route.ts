@@ -8,6 +8,7 @@
  */
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { updatePlan as updateMockPlan } from "@/lib/auth/user-store";
 import { updatePlan as updateRealPlan } from "@/lib/db/user-profile";
 import { apiError, parseBody } from "@/lib/api/error";
@@ -30,6 +31,8 @@ export async function PATCH(request: Request) {
   }
 
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const parsed = await parseBody(request, updatePlanSchema);
   if (!parsed.ok) return parsed.response;
   const { plan } = parsed.body;

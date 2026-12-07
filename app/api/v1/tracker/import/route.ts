@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { activityUserId, countBets, createBet } from "@/lib/user-activity";
 import { validateCsv } from "@/lib/tracker/csv";
@@ -11,6 +12,8 @@ export async function POST(request: Request) {
   const limited = enforceRateLimit(request, "write");
   if (limited) return limited;
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
   const parsed = await parseBody(request, importCsvSchema);

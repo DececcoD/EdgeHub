@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { requireEligibility } from "@/lib/compliance/consent";
 import { activityUserId, settleTrackedBet } from "@/lib/user-activity";
 import { apiError, parseBody } from "@/lib/api/error";
 import { settleBetSchema } from "@/lib/api/schemas";
@@ -10,6 +11,8 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ be
   if (limited) return limited;
   const { betId } = await params; // a Promise from Next 15 on
   const session = await getSessionOrDemo();
+  const ineligible = await requireEligibility(session);
+  if (ineligible) return ineligible;
   const userId = await activityUserId(session);
   const parsed = await parseBody(request, settleBetSchema);
   if (!parsed.ok) return parsed.response;

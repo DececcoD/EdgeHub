@@ -4,6 +4,8 @@ import { useSignUp } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button, Panel } from "@/components/ui/primitives";
+import { EligibilityForm, submitConsent, type EligibilityAnswer } from "./eligibility-form";
+import type { EligibilityRules } from "@/lib/compliance/eligibility";
 import { americanToDecimal, decimalToImpliedProbability } from "@/lib/calc/odds";
 import { deVigProportional } from "@/lib/calc/devig";
 import { edgePercentagePoints } from "@/lib/calc/ev";
@@ -34,10 +36,11 @@ const consensus = deVigProportional([consensusRaw, consensusRaw]).probabilities[
 const exampleEdge = edgePercentagePoints(consensus, exampleImplied);
 
 /** Only ever rendered when AUTH_MODE === "clerk" - useSignUp() requires a ClerkProvider ancestor. */
-export function SignupFlowClerk() {
+export function SignupFlowClerk({ rules }: { rules: EligibilityRules }) {
   const { isLoaded, signUp, setActive } = useSignUp();
   const router = useRouter();
   const [step, setStep] = useState<Step>("age");
+  const [eligibility, setEligibility] = useState<EligibilityAnswer | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
@@ -56,24 +59,13 @@ export function SignupFlowClerk() {
       {step === "age" && (
         <div className="flex flex-col gap-3 text-sm">
           <p className="font-display text-lg font-semibold">Before you continue</p>
-          <p className="text-paper-muted dark:text-ink-muted">
-            EdgeHub is market-intelligence and tracking software, not a sportsbook. It will require you to confirm
-            you meet the minimum age and jurisdiction requirements for your region. Availability and required
-            controls are finalized under legal counsel review before public launch.
-          </p>
-          <label className="flex items-center gap-2">
-            <input type="checkbox" required id="age-confirm" />
-            <span>I confirm I meet the applicable age and jurisdiction requirements.</span>
-          </label>
-          <Button
-            variant="primary"
-            onClick={() => {
-              const checked = (document.getElementById("age-confirm") as HTMLInputElement)?.checked;
-              if (checked) setStep("account");
+          <EligibilityForm
+            rules={rules}
+            onSubmit={(a) => {
+              setEligibility(a);
+              setStep("account");
             }}
-          >
-            Continue
-          </Button>
+          />
         </div>
       )}
 
@@ -139,6 +131,13 @@ export function SignupFlowClerk() {
               const result = await signUp.attemptEmailAddressVerification({ code });
               if (result.status === "complete") {
                 await setActive({ session: result.createdSessionId });
+                // Record the age/jurisdiction answer now that the account exists. If this fails, the
+                // /eligibility gate asks again on the first signed-in page, so nothing is skipped.
+                const consentError = eligibility ? await submitConsent(eligibility, "signup") : "missing";
+                if (consentError) {
+                  router.push("/eligibility");
+                  return;
+                }
                 setStep("preferences");
               } else {
                 setError(`Verification incomplete (status: ${result.status}).`);
