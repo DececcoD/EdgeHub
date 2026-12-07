@@ -2,6 +2,7 @@ import { listPredictionMarkets } from "@/lib/data-source";
 import { matchPredictionMarkets } from "@/lib/predictions/matching";
 import { formatProbability, formatSignedCurrency } from "@/lib/calc/format";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { redirectIfOnBreak } from "@/lib/rg/break-guards";
 import { activityUserId, listPredictionPositions } from "@/lib/user-activity";
 import { EmptyState, Panel, PanelHeader } from "@/components/ui/primitives";
 import { CreatePositionForm } from "@/components/predictions/create-position-form";
@@ -27,6 +28,7 @@ function statusLabel(status: NormalizedPredictionMarket["status"]): string {
 
 export default async function PredictionsPage() {
   const session = await getSessionOrDemo();
+  await redirectIfOnBreak(session); // RG stage D: closed during a break
   const userId = await activityUserId(session);
   const markets = await listPredictionMarkets();
   const { matched, unmatched } = matchPredictionMarkets(markets);

@@ -9,6 +9,7 @@
 import { realtimeBus, type RealtimeEvent } from "@/lib/realtime/bus";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
+import { requireNoBreak } from "@/lib/rg/break-guards";
 import { subscribeAlertsToTicks } from "@/lib/alerts/tick-listener";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +34,8 @@ export async function GET() {
   const session = await getSessionOrDemo();
   const ineligible = await requireEligibility(session);
   if (ineligible) return ineligible;
+  const onBreak = await requireNoBreak(session); // RG stage D: closed during a break
+  if (onBreak) return onBreak;
   const encoder = new TextEncoder();
   let unsubscribe: (() => void) | null = null;
   let heartbeat: ReturnType<typeof setInterval> | null = null;

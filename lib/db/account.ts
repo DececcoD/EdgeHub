@@ -29,6 +29,7 @@ export const USER_DATA_TABLES = [
   "AiUsageDay",
   "RgLimitEvent",
   "RgLimit",
+  "RgBreak",
   "ConsentEvent",
   "Entitlement",
   "Subscription",
@@ -50,7 +51,7 @@ export async function getAccountRecord(userId: string) {
 export async function exportUserData(userId: string) {
   const where = { userId };
   const ofMyBets = { betEntry: { userId } };
-  const [user, profile, subscription, entitlement, consents, bets, betLegs, betSettlements, ledger, positions, alerts, alertEvents, watchlists, savedViews, bankroll, aiUsage, analyses, auditActions, limits, limitEvents] =
+  const [user, profile, subscription, entitlement, consents, bets, betLegs, betSettlements, ledger, positions, alerts, alertEvents, watchlists, savedViews, bankroll, aiUsage, analyses, auditActions, limits, limitEvents, breaks] =
     await Promise.all([
       prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, createdAt: true, updatedAt: true } }),
       prisma.userProfile.findUnique({ where, select: { oddsFormat: true, favoriteLeagues: true, favoriteBooks: true, timezone: true, displayUnits: true, onboardedAt: true, updatedAt: true } }),
@@ -71,7 +72,8 @@ export async function exportUserData(userId: string) {
       prisma.analysisRequest.findMany({ where, include: { evidence: true, outputs: true } }),
       prisma.auditLog.findMany({ where: { actorId: userId }, orderBy: { createdAt: "asc" } }),
       prisma.rgLimit.findMany({ where }),
-      prisma.rgLimitEvent.findMany({ where, orderBy: { createdAt: "asc" } })
+      prisma.rgLimitEvent.findMany({ where, orderBy: { createdAt: "asc" } }),
+      prisma.rgBreak.findMany({ where, orderBy: { startsAt: "asc" } })
     ]);
   return {
     user,
@@ -93,7 +95,8 @@ export async function exportUserData(userId: string) {
     aiAnalyses: analyses,
     auditLogActions: auditActions,
     limits,
-    limitEvents
+    limitEvents,
+    breaks
   };
 }
 
@@ -128,6 +131,7 @@ export async function deleteUserData(userId: string): Promise<DeletionCounts> {
     c.AiUsageDay = (await tx.aiUsageDay.deleteMany({ where })).count;
     c.RgLimitEvent = (await tx.rgLimitEvent.deleteMany({ where })).count;
     c.RgLimit = (await tx.rgLimit.deleteMany({ where })).count;
+    c.RgBreak = (await tx.rgBreak.deleteMany({ where })).count;
     c.ConsentEvent = (await tx.consentEvent.deleteMany({ where })).count;
     c.Entitlement = (await tx.entitlement.deleteMany({ where })).count;
     c.Subscription = (await tx.subscription.deleteMany({ where })).count;

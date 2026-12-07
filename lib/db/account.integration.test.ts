@@ -67,6 +67,7 @@ describe.skipIf(!enabled)("Postgres account export and deletion (integration)", 
     const limits = await import("../rg/service");
     await limits.setLimit(id, "stake", "week", 5); // stage C: the 10.00 bet above is over it
     await limits.checkLimitsAfter(id, "bet_logged", bet.id);
+    await prisma.rgBreak.create({ data: { userId: id, kind: "cool_off", startsAt: new Date("2026-01-01"), endsAt: new Date("2026-01-02") } }); // stage D (ended)
     return { s, id };
   }
 
@@ -76,7 +77,7 @@ describe.skipIf(!enabled)("Postgres account export and deletion (integration)", 
     expect(data.user.email).toBe(s.email);
     expect(data.trackedBets[0].notes).toBe("secret note");
     expect(JSON.stringify(data)).not.toContain("v1:"); // no ciphertext leaks into the file
-    for (const key of ["consents", "trackedBets", "betLegs", "betSettlements", "ledgerEntries", "predictionPositions", "alerts", "alertHistory", "watchlists", "savedViews", "aiUsageByDay", "aiAnalyses", "auditLogActions", "limits", "limitEvents"]) {
+    for (const key of ["consents", "trackedBets", "betLegs", "betSettlements", "ledgerEntries", "predictionPositions", "alerts", "alertHistory", "watchlists", "savedViews", "aiUsageByDay", "aiAnalyses", "auditLogActions", "limits", "limitEvents", "breaks"]) {
       expect(data[key]?.length, key).toBeGreaterThan(0);
     }
     expect(data.watchlists[0].items).toHaveLength(1);
@@ -92,7 +93,7 @@ describe.skipIf(!enabled)("Postgres account export and deletion (integration)", 
     const result = await account.deleteAccount(s, s.email);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.deleted).toMatchObject({ User: 1, BetEntry: 1, BetSettlement: 1, BetLeg: 1, LedgerEntry: 1, PredictionPosition: 1, Alert: 1, AlertEvent: 1, WatchlistItem: 1, Watchlist: 1, SavedView: 1, Bankroll: 1, AiUsageDay: 1, AnalysisRequest: 1, AnalysisEvidence: 1, AnalysisOutput: 1, ConsentEvent: 3, UserProfile: 1, Subscription: 1, Entitlement: 1, AuditLogDetached: 1, RgLimit: 1, RgLimitEvent: 1 });
+    expect(result.deleted).toMatchObject({ User: 1, BetEntry: 1, BetSettlement: 1, BetLeg: 1, LedgerEntry: 1, PredictionPosition: 1, Alert: 1, AlertEvent: 1, WatchlistItem: 1, Watchlist: 1, SavedView: 1, Bankroll: 1, AiUsageDay: 1, AnalysisRequest: 1, AnalysisEvidence: 1, AnalysisOutput: 1, ConsentEvent: 3, UserProfile: 1, Subscription: 1, Entitlement: 1, AuditLogDetached: 1, RgLimit: 1, RgLimitEvent: 1, RgBreak: 1 });
 
     expect(await prisma.user.findUnique({ where: { id } })).toBeNull();
     for (const t of ["betEntry", "predictionPosition", "alert", "alertEvent", "watchlist", "savedView", "bankroll", "aiUsageDay", "consentEvent", "analysisRequest", "ledgerEntry", "subscription", "userProfile", "entitlement"] as const) {

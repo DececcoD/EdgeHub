@@ -268,16 +268,29 @@ async function main() {
     const raise = await api("PUT", "/api/v1/account/limits", { kind: "stake", period: "week", amount: 500 }, cookie);
     check("raising a limit waits 24 hours", raise.json?.data?.applied === "after_delay" && raise.json?.data?.setting?.amount === 5);
 
+    // Stage D: a cool-off closes betting signals but not the tracker or the user's data. (No self-exclusion here:
+    // deleting a self-excluded account would leave its email hash behind, and this run leaves nothing behind.)
+    const cool = await api("POST", "/api/v1/account/break", { action: "start", kind: "cool_off", duration: "7d", confirm: true }, cookie);
+    check("cool-off started", cool.status === 200 && cool.json?.data?.state?.status === "cool_off", `${cool.status}`);
+    const closed = await api("GET", "/api/v1/opportunities", undefined, cookie);
+    check("betting signals closed during a cool-off", closed.status === 403 && closed.json?.code === "ON_BREAK", `${closed.status}`);
+    const trackerOpen = await api("GET", "/api/v1/tracker", undefined, cookie);
+    check("tracker still open during a cool-off", trackerOpen.status === 200, `${trackerOpen.status}`);
+    const shorter = await api("POST", "/api/v1/account/break", { action: "start", kind: "cool_off", duration: "24h", confirm: true }, cookie);
+    check("a 7-day cool-off can't be cut to 24 hours", shorter.status === 409, `${shorter.status}`);
+    const breakRows = user ? await prisma.rgBreak.count({ where: { userId: user.id } }) : 0;
+    check("break recorded in Postgres", breakRows === 1, String(breakRows));
+
     const exp = await api("GET", "/api/v1/account/export", undefined, cookie);
     check("export: JSON download with the bet (note decrypted) and the confirmations",
       exp.status === 200 && (exp.headers.get("content-disposition") ?? "").includes("attachment") &&
       exp.json?.trackedBets?.[0]?.notes === "regression export" && exp.json?.consents?.length === 3 && !exp.text.includes("v1:") &&
-      exp.json?.limits?.length === 1 && exp.json?.limitEvents?.length === 1);
+      exp.json?.limits?.length === 1 && exp.json?.limitEvents?.length === 1 && exp.json?.breaks?.length === 1);
 
     const wrong = await api("DELETE", "/api/v1/account", { confirmEmail: "not-me@example.invalid" }, cookie);
     check("deletion with the wrong email refused", wrong.status === 400 && wrong.json?.code === "CONFIRMATION_MISMATCH");
     const del = await api("DELETE", "/api/v1/account", { confirmEmail: email }, cookie);
-    check("account deleted", del.status === 200 && del.json?.data?.deleted?.User === 1 && del.json?.data?.deleted?.BetEntry === 1 && del.json?.data?.deleted?.RgLimit === 1 && del.json?.data?.deleted?.RgLimitEvent === 1, `${del.status}`);
+    check("account deleted", del.status === 200 && del.json?.data?.deleted?.User === 1 && del.json?.data?.deleted?.BetEntry === 1 && del.json?.data?.deleted?.RgLimit === 1 && del.json?.data?.deleted?.RgLimitEvent === 1 && del.json?.data?.deleted?.RgBreak === 1, `${del.status}`);
     const left = user ? await prisma.$queryRaw<{ n: number }[]>`
       select ((select count(*) from users where id = ${user.id}) + (select count(*) from bet_entries where "userId" = ${user.id})
         + (select count(*) from consent_events where "userId" = ${user.id}) + (select count(*) from user_profiles where "userId" = ${user.id}))::int as n` : [{ n: -1 }];

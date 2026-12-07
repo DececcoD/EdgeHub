@@ -43,6 +43,7 @@ const PROTECTED_ROUTE_PATTERNS = [
   "/alerts(.*)",
   "/learn(.*)",
   "/account(.*)",
+  "/break(.*)", // RG stage D: shown while a cool-off or self-exclusion applies
   "/admin(.*)",
   "/eligibility(.*)", // the consent gate (app/(gate)); needs a session but is outside app/(app)
   "/api/v1(.*)"

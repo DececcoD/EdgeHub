@@ -19,6 +19,8 @@ import { getUserContact, listAllActiveAlerts, markAlertTriggered, recordAlertEve
 import { decimalToImpliedProbability, americanToDecimal } from "../calc/odds";
 import { realtimeBus } from "../realtime/bus";
 import { sendAlertEmail } from "../notifications/email";
+import { getBreakStateFor } from "../rg/break-service";
+import { isBlocked } from "../rg/breaks";
 import type { AlertDef } from "../types";
 
 const MOVEMENT_WINDOW_MINUTES = 60; // matches the create-alert form's own label: "moves within 60 minutes"
@@ -128,6 +130,9 @@ export async function evaluateAlerts(now: Date = new Date()): Promise<{ fired: n
     if (!result?.fired) continue;
     const contact = await getUserContact(alert.userId);
     if (isWithinQuietHours(alert, now, contact?.timezone ?? "UTC")) continue; // condition met, but suppressed for now - not recorded, not re-checked until it re-fires after quiet hours
+    // Responsible-gambling stage D (audit M15.04): nothing is sent, shown or recorded while the user is on a
+    // cool-off, self-excluded, or waiting to return. Same treatment as quiet hours: held, not queued for later.
+    if (isBlocked(await getBreakStateFor(alert.userId, contact?.email ?? null, now))) continue;
 
     await markAlertTriggered(alert.userId, alert.id, now.toISOString());
     if (alert.conditionType === "start_reminder") {

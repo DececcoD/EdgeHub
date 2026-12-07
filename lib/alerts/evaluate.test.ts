@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { ensureDemoUser } from "../auth/user-store";
+import { createUser, ensureDemoUser } from "../auth/user-store";
+import { addBreak } from "../mock/rg-breaks";
 import { listAlerts, listAlertEvents, createAlert } from "../mock/user-data";
 import { listOpportunities } from "../mock/store";
 import { evaluateAlerts } from "./evaluate";
@@ -119,6 +120,27 @@ describe("evaluateAlerts", () => {
     expect(sendAlertEmailMock).toHaveBeenCalledWith(
       expect.objectContaining({ to: demo.email, subjectLabel: "Email channel test" })
     );
+  });
+
+  it("holds alerts while their owner is on a break: no event, no email (RG stage D, audit M15.04)", async () => {
+    sendAlertEmailMock.mockClear();
+    const u = createUser(`on-break-${Date.now()}@example.com`);
+    addBreak(u.userId, { kind: "cool_off", startsAt: new Date(0).toISOString(), endsAt: new Date(Date.now() + 864e5 * 365).toISOString() });
+    createAlert({
+      userId: u.userId,
+      subjectLabel: "Break test",
+      subjectType: "outcome",
+      subjectId: listOpportunities()[0]!.outcomeId,
+      conditionType: "edge_threshold",
+      threshold: -100, // always true
+      channel: "email",
+      quietHoursStart: "00:00",
+      quietHoursEnd: "00:00",
+      cooldownSeconds: 0
+    });
+    await evaluateAlerts(daytimeNow());
+    expect(listAlertEvents(u.userId)).toEqual([]);
+    expect(sendAlertEmailMock).not.toHaveBeenCalledWith(expect.objectContaining({ to: u.email }));
   });
 
   it("never calls sendAlertEmail for a channel:'in_app' alert", async () => {

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { redirectIfOnBreak } from "@/lib/rg/break-guards";
 import { findOutcome, getFreshnessHealth, listMarkets, listOpportunities } from "@/lib/data-source";
 import { activityUserId, listBets, listWatchlist } from "@/lib/user-activity";
 import { roi } from "@/lib/calc/performance";
@@ -15,6 +16,7 @@ import { LimitBanner } from "@/components/rg/limit-banner";
 
 export default async function DashboardPage() {
   const session = await getSessionOrDemo();
+  await redirectIfOnBreak(session); // RG stage D: closed during a break
   const userId = await activityUserId(session);
   const limitStatus = await getLimitStatus(userId); // responsible-gambling stage C
   const opportunities = (

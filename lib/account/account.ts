@@ -15,6 +15,8 @@ import * as dbAccount from "../db/account";
 import * as memActivity from "../mock/user-data";
 import * as memConsent from "../mock/consent";
 import * as memLimits from "../mock/rg-limits";
+import * as memBreaks from "../mock/rg-breaks";
+import { carryExclusionBeforeDeletion } from "../rg/break-service";
 import { DEMO_USER_EMAIL, deleteUser as deleteMockUser } from "../auth/user-store";
 import { activityUserId, forgetActivityUser, userActivityStore } from "../user-activity";
 import { consentStore, listConsents } from "../compliance/consent";
@@ -50,12 +52,12 @@ export async function exportAccount(session: MockSession) {
 }
 
 function memoryActivity(userId: string) {
-  return { ...memActivity.exportUserData(userId), limits: memLimits.listLimitSettings(userId), limitEvents: memLimits.listLimitEvents(userId) };
+  return { ...memActivity.exportUserData(userId), limits: memLimits.listLimitSettings(userId), limitEvents: memLimits.listLimitEvents(userId), breaks: memBreaks.listBreaks(userId) };
 }
 
 export type DeleteAccountResult =
   | { ok: true; deleted: Record<string, number>; signInRemoved: boolean; warning?: string }
-  | { ok: false; code: "DEMO_ACCOUNT" | "CONFIRMATION_MISMATCH" | "SUBSCRIPTION_ACTIVE"; message: string; status: number };
+  | { ok: false; code: "DEMO_ACCOUNT" | "CONFIRMATION_MISMATCH" | "SUBSCRIPTION_ACTIVE" | "EXCLUSION_NOT_KEPT"; message: string; status: number };
 
 const LIVE_SUBSCRIPTION = ["active", "trialing", "past_due", "unpaid"];
 
@@ -64,10 +66,10 @@ const LIVE_SUBSCRIPTION = ["active", "trialing", "past_due", "unpaid"];
  * their email to confirm. Refused for the shared demo fixture and while a
  * Stripe subscription is still live (it would keep billing a deleted account).
  *
- * Self-exclusion (stage D) will add one step here: before deleting a
- * self-excluded account, keep a one-way hash of the email so the exclusion
- * survives a new sign-up (founder decision, 2026-12-06). No self-exclusion
- * exists yet, so nothing is kept today.
+ * A self-excluded account keeps its exclusion: before deleting, a keyed
+ * one-way hash of the email is stored (founder decision, 2026-12-06; stage D),
+ * so a new sign-up with that email starts excluded until the same end date.
+ * If that can't be done, nothing is deleted.
  */
 export async function deleteAccount(session: MockSession, confirmEmail: string): Promise<DeleteAccountResult> {
   if (session.email.toLowerCase() === DEMO_USER_EMAIL) {
@@ -80,6 +82,9 @@ export async function deleteAccount(session: MockSession, confirmEmail: string):
   const deleted: Record<string, number> = {};
   let clerkUserId: string | null = null;
 
+  const carry = await carryExclusionBeforeDeletion(await activityUserId(session), session.email);
+  if (!carry.ok) return { ok: false, code: "EXCLUSION_NOT_KEPT", status: 503, message: carry.message };
+
   if (usesPostgres()) {
     const userId = await activityUserId(session);
     const record = await dbAccount.getAccountRecord(userId);
@@ -90,7 +95,7 @@ export async function deleteAccount(session: MockSession, confirmEmail: string):
     clerkUserId = record?.clerkUserId ?? null;
     Object.assign(deleted, await dbAccount.deleteUserData(userId));
   }
-  if (userActivityStore() === "memory") Object.assign(deleted, memActivity.deleteUserData(session.userId), memLimits.deleteLimitData(session.userId));
+  if (userActivityStore() === "memory") Object.assign(deleted, memActivity.deleteUserData(session.userId), memLimits.deleteLimitData(session.userId), { breaks: memBreaks.deleteBreaks(session.userId) });
   if (consentStore() === "memory") deleted.consents = memConsent.deleteConsents(session.userId);
   forgetActivityUser(session.email);
 

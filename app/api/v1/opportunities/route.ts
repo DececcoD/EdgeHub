@@ -5,6 +5,7 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
+import { requireNoBreak } from "@/lib/rg/break-guards";
 import { listOpportunities } from "@/lib/data-source";
 import type { LeagueKey, MarketType, SportsbookKey } from "@/lib/types";
 
@@ -12,6 +13,8 @@ export async function GET(request: Request) {
   const session = await getSessionOrDemo();
   const ineligible = await requireEligibility(session);
   if (ineligible) return ineligible;
+  const onBreak = await requireNoBreak(session); // RG stage D: closed during a break
+  if (onBreak) return onBreak;
   const { searchParams } = new URL(request.url);
   const league = searchParams.get("league") as LeagueKey | null;
   const market = searchParams.get("market") as MarketType | null;

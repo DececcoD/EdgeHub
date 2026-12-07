@@ -443,3 +443,39 @@ Backlog #6, audit M15.02 (plus the M12.02 gap: amount wagered and losses were no
 - No deposit limits. EdgeHub holds no money.
 
 **Process note:** regenerating the Prisma client needed the app and the ESPN watcher stopped again. Both were restarted on the new build.
+
+## Engineering decision: cool-off, self-exclusion and session reminders (responsible gambling stage D, 2026-12-07)
+
+Backlog #6, audit M15.04. This replaces the "Pause my account" button that did nothing (removed in the sprint, §7 #13).
+
+**What it does**
+- **Cool-off:** 24 hours, 7 days or 30 days. **Self-exclusion:** 6 months, 1 year or permanently. Started from Account (or `POST /api/v1/account/break`), with a "can't be ended early" confirmation.
+- **No way out early:** there is no end action. A new break is accepted only if it ends later than the current one, or turns a cool-off into a self-exclusion. The rows are append-only (`rg_breaks`).
+- **Coming back after a self-exclusion is a choice, then a wait:** access stays closed after the end date until the user asks to return, and then for another 24 hours. A cool-off simply ends.
+- **Closed during any break:**
+  - pages: dashboard, opportunities, markets, analyzer, prediction markets, alerts. They send the user to `/break`, which says what is closed and until when.
+  - APIs: opportunities, AI explanations, the live stream, creating alerts, adding to the watchlist, and checkout (no upgrades sold during a break). They return 403 `ON_BREAK`.
+  - alert delivery: held like quiet hours. Nothing is shown, sent or recorded, and nothing is queued for later.
+- **Open during a break:** tracker and portfolio (logging and settling bets that were already placed is record-keeping, and hiding losses would be worse), learn, account settings, limits, data export, account deletion, cancelling a subscription and listing, pausing or deleting alerts.
+- **Coverage test:** `lib/rg/break-coverage.test.ts` fails if any page or route that reads odds or opportunities (imports `lib/data-source`) is neither guarded nor listed as exempt with a reason (admin page; simulate-tick dev tool).
+- **No marketing email exists today**, so there is none to suppress. Whoever adds marketing email must check `getBreakStateFor` first.
+- **The shared demo account can't take a break:** it would lock every visitor out.
+
+**Founder decision (2026-12-06): keep the hash.**
+- When a self-excluded user deletes their account (Account page or Clerk's `user.deleted` webhook), `rg_excluded_emails` keeps an HMAC-SHA256 of the lower-cased email and the exclusion's end date. Nothing else is kept, and the row isn't linked to any user.
+- Any account with that email starts self-excluded until the same date. This is checked on every status read, so it covers every sign-up path without hooks.
+- **Keyed, not plain:** a plain hash of an email can be reversed by hashing guessed emails. The key is `EXCLUSION_HASH_KEY`; the local `.env` has a generated one, not in git.
+- **Missing key in real data mode:** deleting a self-excluded account is refused (503 `EXCLUSION_NOT_KEPT`) and nothing is deleted. Deletion must not become a way out of a self-exclusion. The Clerk webhook keeps the data and reports it instead.
+- **If the key changes or is lost,** carried-over exclusions stop matching. Keep it in the secrets manager.
+- A cool-off isn't carried over; it is short and its data goes with the account.
+
+**Session reminder.** After 60 minutes of use (30, 60, 120 or never, chosen on Account), a notice says how long the user has been here, with "Take a break" and "Keep going". It is kept in the browser (localStorage for the setting, sessionStorage for the start time), not on the server: it is a reminder, not a control.
+
+**Not done**
+- Breaks cover EdgeHub only; they can't reach sportsbooks or state programs, and the copy says so.
+- Breaks aren't pushed into Clerk, so a user on a break can still sign in. That is deliberate: export, deletion and the tracker stay available.
+- No support-side override. Ending a break early isn't possible for anyone, by design.
+
+**Test note:** the e2e breaks spec sends its own `x-forwarded-for` so its four signups don't trip the shared per-client signup limit (10 a minute) in the full run. The limiter is unchanged.
+
+**Process note:** regenerating the Prisma client needed the app and the ESPN watcher stopped again. Both were restarted on the new build.

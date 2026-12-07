@@ -12,6 +12,7 @@ import { createFromClerkUser } from "@/lib/db/user-profile";
 import { captureException, captureMessage } from "@/lib/observability/capture";
 import { recordAuditLog } from "@/lib/audit/log";
 import { deleteUserData } from "@/lib/db/account";
+import { carryExclusionBeforeDeletion } from "@/lib/rg/break-service";
 
 export async function POST(request: NextRequest) {
   let event;
@@ -72,13 +73,16 @@ export async function POST(request: NextRequest) {
     // subscription is left in place and flagged instead: deleting the row
     // would leave a subscription billing nobody we can find.
     if (event.type === "user.deleted" && event.data.id) {
-      const local = await prisma.user.findUnique({ where: { clerkUserId: event.data.id }, select: { id: true, subscription: { select: { status: true, stripeSubscriptionId: true } } } });
+      const local = await prisma.user.findUnique({ where: { clerkUserId: event.data.id }, select: { id: true, email: true, subscription: { select: { status: true, stripeSubscriptionId: true } } } });
       if (local) {
         const sub = local.subscription;
         if (sub?.stripeSubscriptionId && ["active", "trialing", "past_due", "unpaid"].includes(sub.status)) {
           captureMessage("Clerk user.deleted for an account with a live Stripe subscription - local data kept for manual handling", { userId: local.id });
         } else {
-          await deleteUserData(local.id);
+          // Stage D: a self-excluded user's email hash is kept first (founder decision 2026-12-06); if it can't be, keep everything.
+          const carry = await carryExclusionBeforeDeletion(local.id, local.email);
+          if (carry.ok) await deleteUserData(local.id);
+          else captureMessage("Clerk user.deleted for a self-excluded account, but the exclusion could not be kept - local data kept", { userId: local.id });
         }
       }
     }

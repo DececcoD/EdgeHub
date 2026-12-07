@@ -145,3 +145,10 @@ export const setLimitSchema = z.object({
   period: z.enum(["week", "month"]),
   amount: z.number().positive("A limit must be more than $0").max(1_000_000).multipleOf(0.01, "Use dollars and cents").nullable()
 });
+
+/** Responsible-gambling stage D (audit M15.04): start a break, or ask to come back after a self-exclusion ends. */
+export const breakActionSchema = z.union([
+  z.object({ action: z.literal("start"), kind: z.literal("cool_off"), duration: z.enum(["24h", "7d", "30d"]), confirm: z.literal(true) }),
+  z.object({ action: z.literal("start"), kind: z.literal("self_exclusion"), duration: z.enum(["6m", "1y", "permanent"]), confirm: z.literal(true) }),
+  z.object({ action: z.literal("return") })
+]);

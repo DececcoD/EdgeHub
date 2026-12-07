@@ -1,4 +1,5 @@
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { redirectIfOnBreak } from "@/lib/rg/break-guards";
 import { getEntitlements } from "@/lib/billing/entitlements";
 import { activityUserId, listAlerts, listAlertEvents } from "@/lib/user-activity";
 import { EmptyState, Panel, PanelHeader } from "@/components/ui/primitives";
@@ -18,6 +19,7 @@ export default async function AlertsPage({
 }) {
   const searchParams = await searchParamsPromise; // a Promise from Next 15 on
   const session = await getSessionOrDemo();
+  await redirectIfOnBreak(session); // RG stage D: closed during a break
   const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
   const alerts = await listAlerts(userId);

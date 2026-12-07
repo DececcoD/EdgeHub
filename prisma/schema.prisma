@@ -65,6 +65,7 @@ model User {
   aiUsageDays         AiUsageDay[]
   rgLimits            RgLimit[]
   rgLimitEvents       RgLimitEvent[]
+  rgBreaks            RgBreak[]
 
   @@map("users")
 }
@@ -985,4 +986,35 @@ model RgLimitEvent {
 
   @@index([userId, createdAt])
   @@map("rg_limit_events")
+}
+
+// ---------------------------------------------------------------------------
+// Responsible gambling stage D (audit M15.04): breaks the user chooses.
+// Append-only and can't be ended early: a break is a row with a start and an
+// end (null = permanent). After a self-exclusion ends, coming back takes a
+// "return" row, which is itself a 24-hour wait.
+// ---------------------------------------------------------------------------
+
+model RgBreak {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id])
+  kind      String // "cool_off" | "self_exclusion" | "return"
+  startsAt  DateTime
+  endsAt    DateTime? // null = permanent (self-exclusion only)
+  createdAt DateTime  @default(now())
+
+  @@index([userId, startsAt])
+  @@map("rg_breaks")
+}
+
+/// A self-excluded user who deleted their account (founder decision 2026-12-06):
+/// only a keyed one-way hash of the email is kept, so the exclusion carries over
+/// to a new sign-up with the same email. Deliberately NOT linked to any user.
+model RgExcludedEmail {
+  emailHash String    @id // HMAC-SHA256(EXCLUSION_HASH_KEY, lower-cased email), hex
+  endsAt    DateTime? // null = permanent
+  createdAt DateTime  @default(now())
+
+  @@map("rg_excluded_emails")
 }

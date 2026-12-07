@@ -1,8 +1,12 @@
 import Link from "next/link";
 import { listOpportunities } from "@/lib/data-source";
 import { EmptyState, Panel } from "@/components/ui/primitives";
+import { getSessionOrDemo } from "@/lib/auth/session";
+import { redirectIfOnBreak } from "@/lib/rg/break-guards";
 
 export default async function AnalyzerIndexPage() {
+  const session = await getSessionOrDemo();
+  await redirectIfOnBreak(session); // RG stage D: closed during a break
   const rows = (await listOpportunities()).slice(0, 6);
 
   return (

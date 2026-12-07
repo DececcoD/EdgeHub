@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
+import { requireNoBreak } from "@/lib/rg/break-guards";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { activityUserId, getAiUsageToday, incrementAiUsage } from "@/lib/user-activity";
 import { explainOutcome } from "@/lib/ai/explain";
@@ -14,6 +15,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ out
   const session = await getSessionOrDemo();
   const ineligible = await requireEligibility(session);
   if (ineligible) return ineligible;
+  const onBreak = await requireNoBreak(session); // RG stage D: closed during a break
+  if (onBreak) return onBreak;
   const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
   const used = await getAiUsageToday(userId);

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { findOutcome, getPriceHistory } from "@/lib/data-source";
 import { activityUserId, getBankroll, listWatchlist } from "@/lib/user-activity";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { redirectIfOnBreak } from "@/lib/rg/break-guards";
 import { decimalToImpliedProbability } from "@/lib/calc/odds";
 import { fairDecimalOdds } from "@/lib/calc/ev";
 import { suggestStake } from "@/lib/calc/kelly";
@@ -25,6 +26,7 @@ export default async function AnalyzerDetailPage({ params }: { params: Promise<{
   const { market, outcome } = found;
 
   const session = await getSessionOrDemo();
+  await redirectIfOnBreak(session); // RG stage D: closed during a break
   const userId = await activityUserId(session);
   const saved = (await listWatchlist(userId)).includes(outcome.outcomeId);
   const history = await getPriceHistory(outcome.outcomeId);

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { listMarkets, listOpportunities } from "@/lib/data-source";
 import { getSessionOrDemo } from "@/lib/auth/session";
+import { redirectIfOnBreak } from "@/lib/rg/break-guards";
 import { getEntitlements } from "@/lib/billing/entitlements";
 import { FilterBar } from "@/components/filters/filter-bar";
 import { OddsCell } from "@/components/ui/odds-cell";
@@ -19,6 +20,7 @@ export default async function OpportunitiesPage({
 }) {
   const searchParams = await searchParamsPromise; // a Promise from Next 15 on
   const session = await getSessionOrDemo();
+  await redirectIfOnBreak(session); // RG stage D: closed during a break
   const entitlements = getEntitlements(session.plan);
 
   const filters = {

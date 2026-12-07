@@ -450,3 +450,50 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207010000_rg_limit
 ## Change log
 
 - **2026-12-07**: migration applied to the local database (new tables only; 1 user, 14,324 snapshots before and after); committed with founder approval (not pushed).
+
+---
+
+# Revert log - responsible gambling stage D: cool-off, self-exclusion, session reminders (2026-12-07)
+
+Backlog #6, audit M15.04.
+
+## Restore point
+
+- Git tag `pre-rg-breaks` = `e78afe5` (stage C, the commit before this change).
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-rg-breaks-20261207.dump` (sha256 starts `14d096076b63601b`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261207020000_rg_breaks` creates `rg_breaks` and `rg_excluded_emails` (new tables only; no existing table altered) |
+| Rules and storage | new `lib/rg/{breaks,break-service,break-guards}.ts`, `lib/db/rg-breaks.ts`, `lib/mock/rg-breaks.ts`; `lib/db/account.ts`, `lib/account/account.ts` (export, delete, keep hash); `lib/alerts/evaluate.ts` (hold alerts); `app/api/webhooks/clerk/route.ts` (keep hash) |
+| API | new `app/api/v1/account/break/route.ts`; break guard in opportunities, explain, stream, alerts POST, watchlist POST, checkout; `lib/api/schemas.ts` |
+| UI and copy | new `app/(app)/break/page.tsx`, `components/rg/{break-controls,session-reminder}.tsx`; guard in 7 app pages; app layout (reminder); Account page; Responsible use page; `middleware.ts` (`/break` protected) |
+| Config | `EXCLUSION_HASH_KEY` in `.env.example`; the local `.env` gained a generated key (not in git) |
+| Tests | `lib/rg/{breaks,break-service,break-coverage}.test.ts`, `lib/alerts/evaluate.test.ts`, `lib/db/rg-breaks.integration.test.ts`, `lib/db/account.integration.test.ts`, `e2e/breaks.spec.ts`, `scripts/regression-real.ts`, `.github/workflows/ci.yml` |
+| Docs | `DECISIONS.md`, this file |
+
+## Rollback options
+
+### A. Code only
+
+`git revert --no-commit <stage D commit>`, rebuild and restart. The tables stay and the old code ignores them, so **every break and every carried-over exclusion stops being enforced at once**. Users who self-excluded would get access back without asking. Tell them, or prefer fixing forward.
+
+### B. Also drop the tables
+
+After A, and after exporting the rows. `rg_excluded_emails` is the only record that a deleted user excluded themselves, so dropping it ends that exclusion for good.
+
+```sql
+DROP TABLE "rg_breaks";
+DROP TABLE "rg_excluded_emails";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207020000_rg_breaks';
+```
+
+### C. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, so prefer A.
+
+## Change log
+
+- **2026-12-07**: migration applied to the local database (new tables only; 1 user, 14,324 snapshots before and after, both new tables empty); committed and pushed with founder approval.

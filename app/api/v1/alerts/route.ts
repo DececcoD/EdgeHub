@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
+import { requireNoBreak } from "@/lib/rg/break-guards";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { activityUserId, createAlert, listAlerts } from "@/lib/user-activity";
 import { apiError, parseBody } from "@/lib/api/error";
@@ -21,6 +22,8 @@ export async function POST(request: Request) {
   const session = await getSessionOrDemo();
   const ineligible = await requireEligibility(session);
   if (ineligible) return ineligible;
+  const onBreak = await requireNoBreak(session); // RG stage D: closed during a break
+  if (onBreak) return onBreak;
   const userId = await activityUserId(session);
   const entitlements = getEntitlements(session.plan);
   const active = (await listAlerts(userId)).filter((a) => a.status === "active");
