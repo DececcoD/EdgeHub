@@ -1,12 +1,25 @@
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { activityUserId, listBets } from "@/lib/user-activity";
 import { clvDecimalRatio, exposureByGroup, maxDrawdown, roi } from "@/lib/calc/performance";
-import { formatSignedCurrency, formatSignedPercent } from "@/lib/calc/format";
+import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "@/lib/calc/format";
 import { EmptyState, Metric, Panel, PanelHeader } from "@/components/ui/primitives";
+import { getLimitStatus, listActivity } from "@/lib/rg/service";
+import { resultTotals } from "@/lib/rg/limits";
+import { LimitBanner } from "@/components/rg/limit-banner";
 
 export default async function PortfolioPage() {
   const session = await getSessionOrDemo();
   const userId = await activityUserId(session);
+  const limitStatus = await getLimitStatus(userId); // responsible-gambling stage C
+  // Audit M12.02: amount wagered and losses shown outright, over the same activity the limits count.
+  const activity = await listActivity(userId);
+  const now = new Date();
+  const DAY = 24 * 60 * 60 * 1000;
+  const periods = [
+    { label: "Last 7 days", totals: resultTotals(activity, 7 * DAY, now) },
+    { label: "Last 30 days", totals: resultTotals(activity, 30 * DAY, now) },
+    { label: "All time", totals: resultTotals(activity, null, now) }
+  ];
   const bets = await listBets(userId);
   const settled = bets.filter((b) => b.status === "won" || b.status === "lost" || b.status === "push" || b.status === "void");
   const decisive = settled.filter((b) => b.status === "won" || b.status === "lost");
@@ -38,6 +51,7 @@ export default async function PortfolioPage() {
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
+      <LimitBanner messages={limitStatus.breaches.map((b) => b.message)} />
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <Panel className="p-4">
           <Metric label="Net P/L" value={formatSignedCurrency(totalNet)} tone={totalNet >= 0 ? "signal" : "risk"} />
@@ -58,6 +72,32 @@ export default async function PortfolioPage() {
           <Metric label="Open exposure" value={formatSignedCurrency(exposure.totalOpenStake).replace("+", "")} />
         </Panel>
       </div>
+
+      <Panel>
+        <PanelHeader title="Money in and out" subtitle="Tracked bets and prediction positions. Wagered counts by date placed; won and lost by date settled." />
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-xs text-paper-muted dark:text-ink-muted">
+              <th className="px-4 py-2 font-medium">Period</th>
+              <th className="px-4 py-2 text-right font-medium">Wagered</th>
+              <th className="px-4 py-2 text-right font-medium">Won</th>
+              <th className="px-4 py-2 text-right font-medium">Lost</th>
+              <th className="px-4 py-2 text-right font-medium">Net</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-paper-200 dark:divide-ink-800">
+            {periods.map(({ label, totals }) => (
+              <tr key={label}>
+                <td className="px-4 py-2">{label}</td>
+                <td className="px-4 py-2 text-right font-mono tabular">{formatCurrency(totals.wagered)}</td>
+                <td className="px-4 py-2 text-right font-mono tabular text-signal-text">{formatCurrency(totals.won)}</td>
+                <td className="px-4 py-2 text-right font-mono tabular text-risk-text">{formatCurrency(totals.lost)}</td>
+                <td className={`px-4 py-2 text-right font-mono tabular ${totals.net >= 0 ? "text-signal-text" : "text-risk-text"}`}>{formatSignedCurrency(totals.net)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Panel>
 
       {withClv.length < decisive.length && decisive.length > 0 && (
         <p className="text-xs text-caution-text">

@@ -414,3 +414,32 @@ Backlog #6, audit M15.03 and §7 #8. Before this, users could export only their 
 - **Privacy page** wording now describes the real controls (download, self-service deletion). It stays v1.0 because the change describes controls rather than what is collected, and no real user has agreed to a version yet.
 
 **Real-mode check:** `npm run test:real` signs up a throwaway account, confirms, adds a bet, exports it, deletes the account, and checks that no row remains. It also removes its own `account.deleted` audit row, so the database is left exactly as it was.
+
+## Engineering decision: spending and loss limits, and losses shown outright (responsible gambling stage C, 2026-12-07)
+
+Backlog #6, audit M15.02 (plus the M12.02 gap: amount wagered and losses were not displayed).
+
+**Founder decision (2026-12-07): limits warn and are recorded; they never block.** EdgeHub can't stop a bet at a sportsbook, and refusing to log a bet that was already placed would only hide real losses. This is stated wherever a limit appears, with a pointer to the sportsbook's own limits for a hard stop and the NCPG helpline (1-800-522-4700, the number the site already used).
+
+**What it does**
+- **Four limits, each optional, on every plan:** weekly and monthly spending, weekly and monthly losses. Set on the Account page or with `PUT /api/v1/account/limits`.
+- **Rolling windows:** "week" is the last 7 days and "month" the last 30. Calendar periods reset on a fixed day and are easier to game.
+- **What counts:**
+  - Spending is the stakes of tracked bets and prediction positions placed in the window. Voided bets are excluded, because the stake came back.
+  - Losses are the net result of what *settled* in the window, never below zero.
+  - A limit is reached at the amount, not only above it.
+- **Tighten now, loosen later:** a new or lower limit applies at once. Raising or removing one waits 24 hours, and the old limit keeps applying, and keeps warning, until then. Tightening cancels a pending loosening.
+- **Warn and record:**
+  - Each logging or settling route (bet, position, CSV import, manual settle, auto-settle) returns `limitWarnings`, and writes a `rg_limit_events` row per reached limit with the trigger and the bet or position ID.
+  - Auto-settle checks only when it actually settled something. The tracker page calls it on every visit, and the e2e test caught it recording a duplicate event per page view.
+  - A banner shows on the tracker, portfolio and dashboard while a limit is reached.
+- **M12.02:** Portfolio has a "Money in and out" table: wagered, won, lost and net for 7 days, 30 days and all time. It covers the same activity the limits count, so the two always agree.
+
+**Storage:** two new user-owned tables, `rg_limits` (one row per user, kind and period) and `rg_limit_events` (append-only). Both are Postgres in real data mode and memory in mock mode, like the rest of user activity. Both are in the account export and deletion; the stage B coverage test failed until they were added, as designed.
+
+**Not done**
+- Bets settled in the background by the ESPN watcher don't record a limit event at that moment. The banner is computed live, so the warning still shows on the next page view, and the next user action records the event.
+- No email or push notification when a limit is reached. Notifications are their own channel decision.
+- No deposit limits. EdgeHub holds no money.
+
+**Process note:** regenerating the Prisma client needed the app and the ESPN watcher stopped again. Both were restarted on the new build.

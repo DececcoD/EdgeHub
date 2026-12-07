@@ -7,6 +7,8 @@ import { CreateBetForm } from "@/components/tracker/create-bet-form";
 import { SettleControls } from "@/components/tracker/settle-controls";
 import { ImportExportControls } from "@/components/tracker/import-export";
 import { AutoSettlePanel } from "@/components/tracker/auto-settle-panel";
+import { getLimitStatus } from "@/lib/rg/service";
+import { LimitBanner } from "@/components/rg/limit-banner";
 
 const STATUS_TONE: Record<string, string> = {
   won: "text-signal-text",
@@ -21,11 +23,13 @@ const STATUS_TONE: Record<string, string> = {
 export default async function TrackerPage() {
   const session = await getSessionOrDemo();
   const userId = await activityUserId(session);
+  const limitStatus = await getLimitStatus(userId); // responsible-gambling stage C
   const entitlements = getEntitlements(session.plan);
   const bets = await listBets(userId);
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-4">
+      <LimitBanner messages={limitStatus.breaches.map((b) => b.message)} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <CreateBetForm />
         <ImportExportControls exportsEnabled={entitlements.exports !== "none"} />

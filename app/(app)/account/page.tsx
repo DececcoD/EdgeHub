@@ -3,6 +3,8 @@ import { PreferencesForm } from "@/components/account/preferences-form";
 import { PlanSelector } from "@/components/account/plan-selector";
 import { BankrollForm } from "@/components/account/bankroll-form";
 import { DataControls } from "@/components/account/data-controls";
+import { LimitsForm } from "@/components/rg/limits-form";
+import { getLimitStatus } from "@/lib/rg/service";
 import { DEMO_USER_EMAIL } from "@/lib/auth/user-store";
 import { Panel, PanelHeader } from "@/components/ui/primitives";
 import { activityUserId, getBankroll } from "@/lib/user-activity";
@@ -11,6 +13,7 @@ export default async function AccountPage() {
   const session = await getSessionOrDemo();
   const userId = await activityUserId(session);
   const bankroll = await getBankroll(userId);
+  const limitStatus = await getLimitStatus(userId);
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
@@ -22,6 +25,7 @@ export default async function AccountPage() {
       <PlanSelector currentPlan={session.plan} />
       <PreferencesForm preferences={session.preferences} />
       <BankrollForm bankroll={bankroll} />
+      <LimitsForm settings={limitStatus.settings} usage={limitStatus.usage} />
       <DataControls email={session.email} isDemo={session.email.toLowerCase() === DEMO_USER_EMAIL} />
 
       <Panel>

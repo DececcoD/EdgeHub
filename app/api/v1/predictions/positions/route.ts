@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
 import { activityUserId, createPredictionPosition, listPredictionPositions } from "@/lib/user-activity";
+import { checkLimitsAfter } from "@/lib/rg/service";
 import { parseBody } from "@/lib/api/error";
 import { createPredictionPositionSchema } from "@/lib/api/schemas";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
@@ -37,5 +38,6 @@ export async function POST(request: Request) {
     notes: body.notes
   });
 
-  return NextResponse.json({ data: position }, { status: 201 });
+  const limitWarnings = await checkLimitsAfter(userId, "position_logged", position.id); // RG stage C: warn, never block
+  return NextResponse.json({ data: position, limitWarnings }, { status: 201 });
 }

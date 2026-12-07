@@ -63,6 +63,8 @@ model User {
   alertEvents         AlertEvent[]
   predictionPositions PredictionPosition[]
   aiUsageDays         AiUsageDay[]
+  rgLimits            RgLimit[]
+  rgLimitEvents       RgLimitEvent[]
 
   @@map("users")
 }
@@ -942,4 +944,45 @@ model AiUsageDay {
 
   @@id([userId, day])
   @@map("ai_usage_days")
+}
+
+// ---------------------------------------------------------------------------
+// Responsible gambling stage C (audit M15.02): self-set spending and loss
+// limits on the user's OWN tracked activity. EdgeHub can't stop a bet at a
+// sportsbook, so a limit warns and is recorded; it never blocks logging.
+// ---------------------------------------------------------------------------
+
+model RgLimit {
+  id                 String    @id @default(uuid())
+  userId             String
+  user               User      @relation(fields: [userId], references: [id])
+  kind               String // "stake" | "loss"
+  period             String // "week" | "month" (rolling 7 / 30 days)
+  amount             Decimal?  @db.Decimal(12, 2) // the limit in force; null = none
+  // Loosening (raising or removing) waits 24 hours; tightening applies at once.
+  pendingAmount      Decimal?  @db.Decimal(12, 2)
+  pendingRemove      Boolean   @default(false)
+  pendingEffectiveAt DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([userId, kind, period])
+  @@map("rg_limits")
+}
+
+/// Append-only record of each time tracked activity went over a limit.
+model RgLimitEvent {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id])
+  kind           String // "stake" | "loss"
+  period         String // "week" | "month"
+  limitAmount    Decimal  @db.Decimal(12, 2)
+  observedAmount Decimal  @db.Decimal(12, 2)
+  trigger        String // "bet_logged" | "position_logged" | "bet_settled" | "position_settled" | "bets_imported" | "auto_settled"
+  refId          String?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("rg_limit_events")
 }

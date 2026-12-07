@@ -3,6 +3,7 @@ import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { activityUserId, countBets, createBet } from "@/lib/user-activity";
+import { checkLimitsAfter } from "@/lib/rg/service";
 import { validateCsv } from "@/lib/tracker/csv";
 import { parseBody } from "@/lib/api/error";
 import { importCsvSchema } from "@/lib/api/schemas";
@@ -48,7 +49,9 @@ export async function POST(request: Request) {
     );
   }
 
+  const limitWarnings = createdBets.length ? await checkLimitsAfter(userId, "bets_imported", null) : []; // RG stage C: warn, never block
   return NextResponse.json({
+    limitWarnings,
     created: createdBets.length,
     rejected,
     skippedForPlanLimit: skippedForLimit

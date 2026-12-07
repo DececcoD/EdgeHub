@@ -404,3 +404,49 @@ Accounts deleted before the rollback cannot be brought back by reverting code. T
 ## Change log
 
 - **2026-12-06**: implemented and verified; no data changed (`test:real` deletes only its own throwaway account and its audit row); committed with founder approval (not pushed).
+
+---
+
+# Revert log - responsible gambling stage C: spending and loss limits (2026-12-07)
+
+Backlog #6, audit M15.02 and M12.02.
+
+## Restore point
+
+- Git tag `pre-rg-limits` = `3ef4b15` (stage B, the commit before this change).
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-rg-limits-20261207.dump` (sha256 starts `f478d626`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261207010000_rg_limits` creates `rg_limits` and `rg_limit_events` (new tables only; no existing table altered) |
+| Rules and storage | new `lib/rg/{limits,service,types}.ts`, `lib/db/rg-limits.ts`, `lib/mock/rg-limits.ts`; `lib/db/account.ts` and `lib/account/account.ts` (export and delete the new tables) |
+| API | new `app/api/v1/account/limits/route.ts`; `limitWarnings` added to the tracker, import, auto-settle, settle and prediction-position routes; `lib/api/schemas.ts` |
+| UI and copy | new `components/rg/{limits-form,limit-banner}.tsx`; Account, tracker, portfolio and dashboard pages; Responsible use page |
+| Tests | `lib/rg/*.test.ts`, `lib/db/rg-limits.integration.test.ts`, `lib/db/account.integration.test.ts`, `e2e/limits.spec.ts`, `scripts/regression-real.ts`, `.github/workflows/ci.yml` |
+| Docs | `DECISIONS.md`, this file |
+
+## Rollback options
+
+### A. Code only
+
+`git revert --no-commit <stage C commit>`, rebuild and restart. The two tables stay; the old code ignores them, and users' limits are kept for a later re-apply. Note that the stage B export and deletion would then no longer include these tables, so if limits exist, also do B.
+
+### B. Also drop the tables
+
+After A, and after exporting any rows you need to keep:
+
+```sql
+DROP TABLE "rg_limit_events";
+DROP TABLE "rg_limits";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207010000_rg_limits';
+```
+
+### C. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, so prefer A or B.
+
+## Change log
+
+- **2026-12-07**: migration applied to the local database (new tables only; 1 user, 14,324 snapshots before and after); committed with founder approval (not pushed).

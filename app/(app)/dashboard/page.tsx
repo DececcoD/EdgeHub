@@ -10,10 +10,13 @@ import { EmptyState, LinkButton, Metric, Panel, PanelHeader } from "@/components
 import { LiveScoreLine } from "@/components/ui/live-game";
 import { LiveScoreRefresh } from "@/components/realtime/live-score-refresh";
 import { anyGameInProgress } from "@/lib/live/live-scores";
+import { getLimitStatus } from "@/lib/rg/service";
+import { LimitBanner } from "@/components/rg/limit-banner";
 
 export default async function DashboardPage() {
   const session = await getSessionOrDemo();
   const userId = await activityUserId(session);
+  const limitStatus = await getLimitStatus(userId); // responsible-gambling stage C
   const opportunities = (
     await listOpportunities({
       leagueKey: session.preferences.favoriteLeagues[0]
@@ -62,6 +65,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-4">
+      <LimitBanner messages={limitStatus.breaches.map((b) => b.message)} />
       <LiveScoreRefresh
         active={anyGameInProgress([
           ...fallbackOpportunities.map((r) => r.event),

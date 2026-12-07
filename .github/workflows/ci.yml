@@ -72,7 +72,7 @@ jobs:
 
       - run: npm run db:seed
 
-      - run: npx vitest run lib/db/user-activity.integration.test.ts lib/db/consent.integration.test.ts lib/db/account.integration.test.ts
+      - run: npx vitest run lib/db/user-activity.integration.test.ts lib/db/consent.integration.test.ts lib/db/account.integration.test.ts lib/db/rg-limits.integration.test.ts
 
   e2e:
     runs-on: ubuntu-latest

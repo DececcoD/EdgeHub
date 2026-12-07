@@ -255,20 +255,29 @@ async function main() {
     const cookie = (signup.headers.get("set-cookie") ?? "").split(";")[0]!;
     check("throwaway account signed up", signup.status === 201 && cookie.startsWith("eh_session="), `${signup.status}`);
     await api("POST", "/api/v1/account/consent", { jurisdiction: "NJ", ageConfirmed: true, termsAccepted: true, source: "signup" }, cookie);
+    // Stage C: a self-set limit warns and is recorded, never blocks
+    const limit = await api("PUT", "/api/v1/account/limits", { kind: "stake", period: "week", amount: 5 }, cookie);
+    check("limit set (applies at once)", limit.status === 200 && limit.json?.data?.applied === "now", `${limit.status}`);
     const bet = await api("POST", "/api/v1/tracker", { eventId: "evt_regression", eventLabel: "Regression A @ B", leagueKey: "nba", marketType: "moneyline", selectionLabel: "B", sportsbookKey: "fanduel", oddsAmerican: -110, stakeAmount: 10, notes: "regression export" }, cookie);
     if (bet.json?.data?.id) created.bets.push(bet.json.data.id);
     const user = await prisma.user.findUnique({ where: { email }, select: { id: true } });
     check("throwaway account stored in Postgres", Boolean(user) && bet.status === 201, `${bet.status}`);
+    check("bet over the limit is still logged, with a warning", bet.status === 201 && bet.json?.limitWarnings?.length === 1, JSON.stringify(bet.json?.limitWarnings));
+    const events = user ? await prisma.rgLimitEvent.findMany({ where: { userId: user.id } }) : [];
+    check("limit event recorded in Postgres", events.length === 1 && Number(events[0]!.limitAmount) === 5 && Number(events[0]!.observedAmount) === 10 && events[0]!.refId === bet.json?.data?.id);
+    const raise = await api("PUT", "/api/v1/account/limits", { kind: "stake", period: "week", amount: 500 }, cookie);
+    check("raising a limit waits 24 hours", raise.json?.data?.applied === "after_delay" && raise.json?.data?.setting?.amount === 5);
 
     const exp = await api("GET", "/api/v1/account/export", undefined, cookie);
     check("export: JSON download with the bet (note decrypted) and the confirmations",
       exp.status === 200 && (exp.headers.get("content-disposition") ?? "").includes("attachment") &&
-      exp.json?.trackedBets?.[0]?.notes === "regression export" && exp.json?.consents?.length === 3 && !exp.text.includes("v1:"));
+      exp.json?.trackedBets?.[0]?.notes === "regression export" && exp.json?.consents?.length === 3 && !exp.text.includes("v1:") &&
+      exp.json?.limits?.length === 1 && exp.json?.limitEvents?.length === 1);
 
     const wrong = await api("DELETE", "/api/v1/account", { confirmEmail: "not-me@example.invalid" }, cookie);
     check("deletion with the wrong email refused", wrong.status === 400 && wrong.json?.code === "CONFIRMATION_MISMATCH");
     const del = await api("DELETE", "/api/v1/account", { confirmEmail: email }, cookie);
-    check("account deleted", del.status === 200 && del.json?.data?.deleted?.User === 1 && del.json?.data?.deleted?.BetEntry === 1, `${del.status}`);
+    check("account deleted", del.status === 200 && del.json?.data?.deleted?.User === 1 && del.json?.data?.deleted?.BetEntry === 1 && del.json?.data?.deleted?.RgLimit === 1 && del.json?.data?.deleted?.RgLimitEvent === 1, `${del.status}`);
     const left = user ? await prisma.$queryRaw<{ n: number }[]>`
       select ((select count(*) from users where id = ${user.id}) + (select count(*) from bet_entries where "userId" = ${user.id})
         + (select count(*) from consent_events where "userId" = ${user.id}) + (select count(*) from user_profiles where "userId" = ${user.id}))::int as n` : [{ n: -1 }];

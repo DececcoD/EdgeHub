@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
 import { activityUserId, settleTrackedBet } from "@/lib/user-activity";
+import { checkLimitsAfter } from "@/lib/rg/service";
 import { apiError, parseBody } from "@/lib/api/error";
 import { settleBetSchema } from "@/lib/api/schemas";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
@@ -25,5 +26,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ be
   });
 
   if (!updated) return apiError("NOT_FOUND", "Bet not found.", 404);
-  return NextResponse.json({ data: updated });
+  const limitWarnings = await checkLimitsAfter(userId, "bet_settled", betId); // RG stage C: warn, never block
+  return NextResponse.json({ data: updated, limitWarnings });
 }

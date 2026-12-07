@@ -27,6 +27,8 @@ export const USER_DATA_TABLES = [
   "Bankroll",
   "PredictionPosition",
   "AiUsageDay",
+  "RgLimitEvent",
+  "RgLimit",
   "ConsentEvent",
   "Entitlement",
   "Subscription",
@@ -48,7 +50,7 @@ export async function getAccountRecord(userId: string) {
 export async function exportUserData(userId: string) {
   const where = { userId };
   const ofMyBets = { betEntry: { userId } };
-  const [user, profile, subscription, entitlement, consents, bets, betLegs, betSettlements, ledger, positions, alerts, alertEvents, watchlists, savedViews, bankroll, aiUsage, analyses, auditActions] =
+  const [user, profile, subscription, entitlement, consents, bets, betLegs, betSettlements, ledger, positions, alerts, alertEvents, watchlists, savedViews, bankroll, aiUsage, analyses, auditActions, limits, limitEvents] =
     await Promise.all([
       prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, role: true, createdAt: true, updatedAt: true } }),
       prisma.userProfile.findUnique({ where, select: { oddsFormat: true, favoriteLeagues: true, favoriteBooks: true, timezone: true, displayUnits: true, onboardedAt: true, updatedAt: true } }),
@@ -67,7 +69,9 @@ export async function exportUserData(userId: string) {
       prisma.bankroll.findUnique({ where }),
       prisma.aiUsageDay.findMany({ where, orderBy: { day: "asc" } }),
       prisma.analysisRequest.findMany({ where, include: { evidence: true, outputs: true } }),
-      prisma.auditLog.findMany({ where: { actorId: userId }, orderBy: { createdAt: "asc" } })
+      prisma.auditLog.findMany({ where: { actorId: userId }, orderBy: { createdAt: "asc" } }),
+      prisma.rgLimit.findMany({ where }),
+      prisma.rgLimitEvent.findMany({ where, orderBy: { createdAt: "asc" } })
     ]);
   return {
     user,
@@ -87,7 +91,9 @@ export async function exportUserData(userId: string) {
     bankroll,
     aiUsageByDay: aiUsage,
     aiAnalyses: analyses,
-    auditLogActions: auditActions
+    auditLogActions: auditActions,
+    limits,
+    limitEvents
   };
 }
 
@@ -120,6 +126,8 @@ export async function deleteUserData(userId: string): Promise<DeletionCounts> {
     c.Bankroll = (await tx.bankroll.deleteMany({ where })).count;
     c.PredictionPosition = (await tx.predictionPosition.deleteMany({ where })).count;
     c.AiUsageDay = (await tx.aiUsageDay.deleteMany({ where })).count;
+    c.RgLimitEvent = (await tx.rgLimitEvent.deleteMany({ where })).count;
+    c.RgLimit = (await tx.rgLimit.deleteMany({ where })).count;
     c.ConsentEvent = (await tx.consentEvent.deleteMany({ where })).count;
     c.Entitlement = (await tx.entitlement.deleteMany({ where })).count;
     c.Subscription = (await tx.subscription.deleteMany({ where })).count;

@@ -14,6 +14,7 @@ import { clerkClient } from "@clerk/nextjs/server";
 import * as dbAccount from "../db/account";
 import * as memActivity from "../mock/user-data";
 import * as memConsent from "../mock/consent";
+import * as memLimits from "../mock/rg-limits";
 import { DEMO_USER_EMAIL, deleteUser as deleteMockUser } from "../auth/user-store";
 import { activityUserId, forgetActivityUser, userActivityStore } from "../user-activity";
 import { consentStore, listConsents } from "../compliance/consent";
@@ -36,7 +37,7 @@ export async function exportAccount(session: MockSession) {
     const userId = await activityUserId(session);
     const data = await dbAccount.exportUserData(userId);
     // In the mock-auth + real-data combination, preferences live in the mock sign-in store, not user_profiles.
-    return { ...base, ...data, profile: data.profile ?? session.preferences, plan: session.plan, ...(userActivityStore() === "memory" ? memActivity.exportUserData(session.userId) : {}) };
+    return { ...base, ...data, profile: data.profile ?? session.preferences, plan: session.plan, ...(userActivityStore() === "memory" ? memoryActivity(session.userId) : {}) };
   }
   return {
     ...base,
@@ -44,8 +45,12 @@ export async function exportAccount(session: MockSession) {
     profile: session.preferences,
     plan: session.plan,
     consents: await listConsents(session),
-    ...memActivity.exportUserData(session.userId)
+    ...memoryActivity(session.userId)
   };
+}
+
+function memoryActivity(userId: string) {
+  return { ...memActivity.exportUserData(userId), limits: memLimits.listLimitSettings(userId), limitEvents: memLimits.listLimitEvents(userId) };
 }
 
 export type DeleteAccountResult =
@@ -85,7 +90,7 @@ export async function deleteAccount(session: MockSession, confirmEmail: string):
     clerkUserId = record?.clerkUserId ?? null;
     Object.assign(deleted, await dbAccount.deleteUserData(userId));
   }
-  if (userActivityStore() === "memory") Object.assign(deleted, memActivity.deleteUserData(session.userId));
+  if (userActivityStore() === "memory") Object.assign(deleted, memActivity.deleteUserData(session.userId), memLimits.deleteLimitData(session.userId));
   if (consentStore() === "memory") deleted.consents = memConsent.deleteConsents(session.userId);
   forgetActivityUser(session.email);
 

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
 import { activityUserId } from "@/lib/user-activity";
+import { checkLimitsAfter } from "@/lib/rg/service";
 import { runAutoSettlement } from "@/lib/tracker/auto-settle";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 
@@ -22,5 +23,8 @@ export async function POST(request: Request) {
   if (ineligible) return ineligible;
   const userId = await activityUserId(session);
   const result = await runAutoSettlement(userId);
-  return NextResponse.json({ data: result });
+  // RG stage C: warn, never block. Only when something actually settled - the tracker page calls this on
+  // every visit, and checking each time would record the same reached limit again on each page view.
+  const limitWarnings = result.autoConfirmed.length ? await checkLimitsAfter(userId, "auto_settled", null) : [];
+  return NextResponse.json({ data: result, limitWarnings });
 }

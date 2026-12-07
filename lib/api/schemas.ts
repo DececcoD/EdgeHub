@@ -138,3 +138,10 @@ export const recordConsentSchema = z.object({
 export const deleteAccountSchema = z.object({
   confirmEmail: z.string().trim().min(1, "Type your account email to confirm")
 });
+
+// Responsible-gambling stage C (audit M15.02): one limit at a time; amount null removes it.
+export const setLimitSchema = z.object({
+  kind: z.enum(["stake", "loss"]),
+  period: z.enum(["week", "month"]),
+  amount: z.number().positive("A limit must be more than $0").max(1_000_000).multipleOf(0.01, "Use dollars and cents").nullable()
+});

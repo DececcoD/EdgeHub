@@ -3,6 +3,7 @@ import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
 import { getEntitlements, hasQuotaRemaining } from "@/lib/billing/entitlements";
 import { activityUserId, countBets, createBet, listBets } from "@/lib/user-activity";
+import { checkLimitsAfter } from "@/lib/rg/service";
 import { apiError, parseBody } from "@/lib/api/error";
 import { createBetSchema } from "@/lib/api/schemas";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
@@ -51,5 +52,7 @@ export async function POST(request: Request) {
     notes: body.notes
   });
 
-  return NextResponse.json({ data: bet }, { status: 201 });
+  // Responsible-gambling stage C: warn and record when a self-set limit is reached; never block.
+  const limitWarnings = await checkLimitsAfter(userId, "bet_logged", bet.id);
+  return NextResponse.json({ data: bet, limitWarnings }, { status: 201 });
 }

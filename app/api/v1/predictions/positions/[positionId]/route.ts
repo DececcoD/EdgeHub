@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
 import { activityUserId, settleTrackedPredictionPosition } from "@/lib/user-activity";
+import { checkLimitsAfter } from "@/lib/rg/service";
 import { apiError, parseBody } from "@/lib/api/error";
 import { settlePredictionPositionSchema } from "@/lib/api/schemas";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
@@ -23,5 +24,6 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ po
   });
 
   if (!updated) return apiError("NOT_FOUND", "Position not found.", 404);
-  return NextResponse.json({ data: updated });
+  const limitWarnings = await checkLimitsAfter(userId, "position_settled", positionId); // RG stage C: warn, never block
+  return NextResponse.json({ data: updated, limitWarnings });
 }
