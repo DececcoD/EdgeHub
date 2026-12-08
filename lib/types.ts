@@ -145,6 +145,9 @@ export interface TrackedBet {
   currency: "USD";
   status: BetStatus;
   closingDecimalOdds: number | null; // null = unavailable, never assumed
+  /** Bettor's side and line (lib/tracker/bet-line.ts); null = not recorded. */
+  side: "home" | "away" | "over" | "under" | null;
+  line: number | null;
   notes?: string;
   netProfit: number;
   returnedAmount: number;

@@ -175,8 +175,8 @@ async function main() {
   await guard("bet round trip", async () => {
     const note = `regression note ${Date.now()}`;
     const r = await api("POST", "/api/v1/tracker", {
-      eventId: "regression-evt", eventLabel: "Regression @ Check", leagueKey: "nba", marketType: "moneyline",
-      selectionLabel: "Regression", sportsbookKey: "fanduel", oddsAmerican: -110, stakeAmount: 10, notes: note
+      eventId: "regression-evt", eventLabel: "Regression @ Check", leagueKey: "nba", marketType: "spread",
+      selectionLabel: "Regression +3.5", side: "away", line: 3.5, sportsbookKey: "fanduel", oddsAmerican: -110, stakeAmount: 10, notes: note
     });
     check("bet created", r.status === 201, `${r.status}`);
     const id: string = r.json.data.id;
@@ -185,6 +185,10 @@ async function main() {
     check("bet listed with its note", listed?.notes === note && listed?.oddsAmerican === -110);
     const row = await prisma.betEntry.findUnique({ where: { id } });
     check("bet stored in Postgres, note encrypted", Boolean(row?.notesEncrypted?.startsWith("v1:")) && !row!.notesEncrypted!.includes("regression"));
+    check("spread bet's side and line stored (for auto-settlement)", row?.selectionSide === "away" && Number(row?.line) === 3.5 && listed?.line === 3.5, `${row?.selectionSide} ${row?.line}`);
+    const badLine = await api("POST", "/api/v1/tracker", { eventId: "regression-evt", eventLabel: "Regression @ Check", leagueKey: "nba", marketType: "total", selectionLabel: "Over", side: "home", line: 200.5, sportsbookKey: "fanduel", oddsAmerican: -110, stakeAmount: 10 });
+    check("a side that doesn't fit the market is refused", badLine.status === 400, `${badLine.status}`);
+    if (badLine.json?.data?.id) created.bets.push(badLine.json.data.id);
     const settled = await api("PATCH", `/api/v1/tracker/${id}`, { status: "won" });
     check("bet settles with correct profit", settled.status === 200 && Math.abs(settled.json.data.netProfit - 9.09) < 0.01, `${settled.json?.data?.netProfit}`);
     const settlements = await prisma.betSettlement.count({ where: { betEntryId: id } });

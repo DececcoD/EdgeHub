@@ -70,6 +70,8 @@ function toTrackedBet(row: BetRow): TrackedBet {
     currency: "USD",
     status: row.status as BetStatus,
     closingDecimalOdds: row.closingDecimalOdds === null ? null : Number(row.closingDecimalOdds),
+    side: (row.selectionSide as TrackedBet["side"]) ?? null,
+    line: row.line === null ? null : Number(row.line),
     notes: decryptNote(row.notesEncrypted, noteWarning(`bet ${row.id}`)),
     netProfit: latest ? Number(latest.netProfit) : open.netProfit,
     returnedAmount: latest ? Number(latest.returnedAmount) : open.returnedAmount,
@@ -103,6 +105,8 @@ export async function createBet(input: CreateBetInput): Promise<TrackedBet> {
       oddsAmerican: input.oddsAmerican,
       oddsDecimal: americanToDecimal(input.oddsAmerican),
       stakeAmount: input.stakeAmount,
+      selectionSide: input.side ?? null,
+      line: input.line ?? null,
       notesEncrypted: encryptNote(input.notes),
       source: input.source ?? "manual"
     },

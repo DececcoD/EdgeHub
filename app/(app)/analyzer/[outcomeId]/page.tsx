@@ -199,6 +199,8 @@ export default async function AnalyzerDetailPage({ params }: { params: Promise<{
               leagueKey={market.event.leagueKey}
               marketType={market.marketType}
               selectionLabel={outcome.label}
+              side={outcome.side}
+              line={outcome.point}
               quotes={eligibleQuotes}
             />
           </div>

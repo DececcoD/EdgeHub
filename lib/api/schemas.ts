@@ -80,7 +80,10 @@ export const createBetSchema = z.object({
   placedAt: z.string().datetime().optional(),
   oddsAmerican: americanOddsSchema,
   stakeAmount: z.number().positive("stakeAmount must be greater than 0"),
-  notes: z.string().optional()
+  notes: z.string().optional(),
+  /** Spread/total: the bettor's side and line (lib/tracker/bet-line.ts). Optional; checked against marketType in the route. */
+  side: z.enum(["home", "away", "over", "under"]).nullable().optional(),
+  line: z.number().finite().nullable().optional()
 });
 
 export const settleBetSchema = z.object({

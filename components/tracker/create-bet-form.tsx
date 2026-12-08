@@ -9,6 +9,10 @@ export function CreateBetForm() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState<"idle" | "saving" | "error">("idle");
+  const [error, setError] = useState<string | null>(null);
+  // Spread/total only, both optional: with them the bet can settle itself once the game is final.
+  const [side, setSide] = useState<"" | "home" | "away" | "over" | "under">("");
+  const [line, setLine] = useState("");
   const [form, setForm] = useState({
     eventLabel: "",
     leagueKey: "nfl" as LeagueKey,
@@ -36,13 +40,19 @@ export function CreateBetForm() {
         const res = await fetch("/api/v1/tracker", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...form, eventId: `manual_${Date.now()}` })
+          body: JSON.stringify({
+            ...form,
+            eventId: `manual_${Date.now()}`,
+            side: form.marketType === "moneyline" || !side ? null : side,
+            line: form.marketType === "moneyline" || line.trim() === "" ? null : Number(line)
+          })
         });
         if (res.ok) {
           setOpen(false);
           setStatus("idle");
           router.refresh();
         } else {
+          setError((await res.json().catch(() => null))?.message ?? null);
           setStatus("error");
         }
       }}
@@ -74,7 +84,11 @@ export function CreateBetForm() {
         <select
           className="mt-0.5 block w-full rounded-xs border border-paper-200 bg-paper-0 px-2 py-1 dark:border-ink-800 dark:bg-ink-900"
           value={form.marketType}
-          onChange={(e) => setForm({ ...form, marketType: e.target.value as MarketType })}
+          onChange={(e) => {
+            setForm({ ...form, marketType: e.target.value as MarketType });
+            setSide("");
+            setLine("");
+          }}
         >
           <option value="moneyline">Moneyline</option>
           <option value="spread">Spread</option>
@@ -90,6 +104,44 @@ export function CreateBetForm() {
           onChange={(e) => setForm({ ...form, selectionLabel: e.target.value })}
         />
       </label>
+      {form.marketType !== "moneyline" && (
+        <>
+          <label className="text-xs font-medium">
+            {form.marketType === "spread" ? "Team (optional)" : "Over or under (optional)"}
+            <select
+              className="mt-0.5 block w-full rounded-xs border border-paper-200 bg-paper-0 px-2 py-1 dark:border-ink-800 dark:bg-ink-900"
+              value={side}
+              onChange={(e) => setSide(e.target.value as typeof side)}
+            >
+              <option value="">Not recorded</option>
+              {form.marketType === "spread" ? (
+                <>
+                  <option value="away">Away team (first in &quot;Away @ Home&quot;)</option>
+                  <option value="home">Home team</option>
+                </>
+              ) : (
+                <>
+                  <option value="over">Over</option>
+                  <option value="under">Under</option>
+                </>
+              )}
+            </select>
+          </label>
+          <label className="text-xs font-medium">
+            {form.marketType === "spread" ? "Your line, e.g. +3.5 (optional)" : "Total, e.g. 47.5 (optional)"}
+            <input
+              type="number"
+              step="0.5"
+              className="mt-0.5 block w-full rounded-xs border border-paper-200 bg-paper-0 px-2 py-1 dark:border-ink-800 dark:bg-ink-900"
+              value={line}
+              onChange={(e) => setLine(e.target.value)}
+            />
+          </label>
+          <p className="col-span-2 text-xs text-paper-muted dark:text-ink-muted sm:col-span-4">
+            With the side and line, this bet can be settled from the final score (you confirm it, since it was entered by hand). Without them, you settle it yourself.
+          </p>
+        </>
+      )}
       <label className="text-xs font-medium">
         Sportsbook
         <select
@@ -129,7 +181,7 @@ export function CreateBetForm() {
         <Button variant="ghost" type="button" onClick={() => setOpen(false)}>
           Cancel
         </Button>
-        {status === "error" && <span className="text-xs text-risk-text">Could not save - check your plan&apos;s bet limit.</span>}
+        {status === "error" && <span className="text-xs text-risk-text">{error ?? "Could not save - check your plan's bet limit."}</span>}
       </div>
     </form>
   );

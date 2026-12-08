@@ -26,14 +26,14 @@
  * founder-decision default (DECISIONS.md item 7), not yet explicitly
  * confirmed as final.
  *
- * Spread/total bets are NEVER auto-settled regardless of confidence:
- * TrackedBet has no stored point/line value (Section 5.6 only ever
- * captured oddsAmerican, not the line the bet was placed at), so there is
- * no way to correctly determine won/lost/push without it - a data gap,
- * not a confidence problem, and guessing would risk being silently wrong
- * about someone's money.
+ * Spread/total bets settle from the side and line stored with the bet
+ * (lib/tracker/bet-line.ts; 2026-12-07). Same two confidence tiers as
+ * moneyline. Never guessed: a spread/total bet with no stored line, a
+ * quarter line (which splits the stake), or a stored side that contradicts
+ * the selection's own label is left for the user to settle by hand.
  */
 import type { BetStatus } from "../calc/settlement";
+import { formatBetLine, isSettleableLine, resolveLineResult } from "./bet-line";
 import type { EventSummary, LeagueKey, MarketType, TrackedBet } from "../types";
 
 export const CONFIDENCE_EXACT_ID_MATCH = 1.0;
@@ -47,6 +47,7 @@ const FUZZY_MATCH_WINDOW_MS = 36 * 3600_000;
 export type SettlementSuggestionReason =
   | "matched_final_result"
   | "insufficient_data_spread_total"
+  | "line_conflict"
   | "ambiguous_event_match"
   | "no_matching_event";
 
@@ -124,14 +125,29 @@ export function evaluateBetSettlement(bet: TrackedBet, finalEvents: EventSummary
   }
 
   const marketType: MarketType = bet.marketType;
+  const finalScore = `${matched.away.name} ${matched.awayScore} - ${matched.home.name} ${matched.homeScore} (final)`;
   if (marketType !== "moneyline") {
-    return {
+    const unsettled = (reason: SettlementSuggestionReason, why: string): SettlementSuggestion => ({
       betId: bet.id,
       confidence: 0,
       suggestedStatus: null,
-      reason: "insufficient_data_spread_total",
+      reason,
       matchedEventId: matched.id,
-      detail: `${matched.away.name} ${matched.awayScore} - ${matched.home.name} ${matched.homeScore} (final), but ${marketType} bets need the line this bet was placed at, which isn't stored - confirm manually.`
+      detail: `${finalScore}, but ${why} - confirm manually.`
+    });
+    if (bet.line === null || bet.side === null) return unsettled("insufficient_data_spread_total", `this ${marketType} bet has no recorded line`);
+    if (!isSettleableLine(bet.line)) return unsettled("insufficient_data_spread_total", `a ${formatBetLine(marketType, bet.line)} line splits the stake across two lines`);
+    const conflict = lineConflict(bet, matched);
+    if (conflict) return unsettled("line_conflict", conflict);
+    const status = resolveLineResult(marketType, { side: bet.side, line: bet.line }, matched);
+    if (!status) return unsettled("insufficient_data_spread_total", "the score is incomplete");
+    return {
+      betId: bet.id,
+      confidence,
+      suggestedStatus: status,
+      reason: "matched_final_result",
+      matchedEventId: matched.id,
+      detail: `${finalScore}; ${bet.selectionLabel} at ${describeLine(marketType, bet)}.`
     };
   }
 
@@ -155,6 +171,33 @@ export function evaluateBetSettlement(bet: TrackedBet, finalEvents: EventSummary
     matchedEventId: matched.id,
     detail: `${matched.away.name} ${matched.awayScore} - ${matched.home.name} ${matched.homeScore} (final).`
   };
+}
+
+function describeLine(marketType: MarketType, bet: TrackedBet): string {
+  return marketType === "total" ? `${bet.side} ${bet.line}` : `${bet.side} ${formatBetLine(marketType, bet.line)}`;
+}
+
+/**
+ * A stored side that the selection's own label contradicts: a spread naming
+ * only the other team, or "Under ..." stored as over. Either means the bet
+ * was entered inconsistently, so it isn't settled automatically.
+ */
+function lineConflict(bet: TrackedBet, event: EventSummary): string | null {
+  const label = normalizeTeamName(bet.selectionLabel);
+  if (bet.marketType === "total") {
+    const saysOver = /\bover\b|^o\s?\d/.test(label);
+    const saysUnder = /\bunder\b|^u\s?\d/.test(label);
+    if ((bet.side === "over" && saysUnder && !saysOver) || (bet.side === "under" && saysOver && !saysUnder)) {
+      return `"${bet.selectionLabel}" doesn't match the recorded side (${bet.side})`;
+    }
+    return null;
+  }
+  const namesHome = label.includes(normalizeTeamName(event.home.name));
+  const namesAway = label.includes(normalizeTeamName(event.away.name));
+  if ((bet.side === "home" && namesAway && !namesHome) || (bet.side === "away" && namesHome && !namesAway)) {
+    return `"${bet.selectionLabel}" names the other team than the recorded side (${bet.side})`;
+  }
+  return null;
 }
 
 export function collectFinalEvents(marketViewEvents: EventSummary[]): EventSummary[] {

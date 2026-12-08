@@ -664,6 +664,11 @@ model BetEntry {
   source             String          @default("manual") // "manual" | "csv_import"
   notesEncrypted     String?
   closingDecimalOdds Decimal?        @db.Decimal(10, 4) // for CLV; null means "unavailable", never assumed
+  // The line the bet was placed at, from the bettor's side (lib/tracker/bet-line.ts):
+  // spread "home"|"away" with that side's line (+3.5), total "over"|"under" with the
+  // total. Null = not recorded; such a spread/total bet is settled by hand.
+  selectionSide      String?
+  line               Decimal?        @db.Decimal(6, 2)
   legs               BetLeg[]
   settlements        BetSettlement[]
   ledgerEntries      LedgerEntry[]

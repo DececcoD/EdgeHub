@@ -3,6 +3,7 @@
  * rejected rows without dropping valid rows."
  */
 import type { TrackedBet, LeagueKey, MarketType, SportsbookKey } from "../types";
+import { checkBetLine, type BetSide } from "./bet-line";
 
 export const CSV_COLUMNS = [
   "eventLabel",
@@ -14,7 +15,10 @@ export const CSV_COLUMNS = [
   "oddsAmerican",
   "stakeAmount",
   "status",
-  "notes"
+  "notes",
+  // optional, for spread/total auto-settlement (lib/tracker/bet-line.ts): home|away|over|under, and the line from that side
+  "side",
+  "line"
 ] as const;
 
 const VALID_LEAGUES: LeagueKey[] = ["nfl", "nba", "mlb", "nhl"];
@@ -32,6 +36,8 @@ export interface ParsedRow {
   oddsAmerican: number;
   stakeAmount: number;
   notes?: string;
+  side: BetSide | null;
+  line: number | null;
 }
 
 export interface RejectedRow {
@@ -80,6 +86,13 @@ export function validateCsv(text: string): CsvValidationResult {
     if (!VALID_BOOKS.includes(sportsbookKey)) return rejected.push({ rowNumber, raw: line, reason: `Invalid sportsbookKey: ${row.sportsbookkey}` });
     if (!Number.isFinite(oddsAmerican) || oddsAmerican === 0) return rejected.push({ rowNumber, raw: line, reason: `Invalid oddsAmerican: ${row.oddsamerican}` });
     if (!Number.isFinite(stakeAmount) || stakeAmount <= 0) return rejected.push({ rowNumber, raw: line, reason: `Invalid stakeAmount: ${row.stakeamount}` });
+    const rawSide = (row.side ?? "").toLowerCase();
+    const rawLine = (row.line ?? "").trim();
+    if (rawSide && !["home", "away", "over", "under"].includes(rawSide)) return rejected.push({ rowNumber, raw: line, reason: `Invalid side: ${row.side}` });
+    const lineNumber = rawLine === "" ? null : Number(rawLine);
+    if (lineNumber !== null && !Number.isFinite(lineNumber)) return rejected.push({ rowNumber, raw: line, reason: `Invalid line: ${row.line}` });
+    const betLine = checkBetLine(marketType, (rawSide || null) as BetSide | null, lineNumber);
+    if (!betLine.ok) return rejected.push({ rowNumber, raw: line, reason: betLine.reason });
 
     valid.push({
       rowNumber,
@@ -91,7 +104,9 @@ export function validateCsv(text: string): CsvValidationResult {
       placedAt: row.placedat || new Date().toISOString(),
       oddsAmerican,
       stakeAmount,
-      notes: row.notes || undefined
+      notes: row.notes || undefined,
+      side: betLine.value.side,
+      line: betLine.value.line
     });
   });
 
@@ -112,7 +127,9 @@ export function betsToCsv(bets: TrackedBet[]): string {
     "netProfit",
     "returnedAmount",
     "closingDecimalOdds",
-    "notes"
+    "notes",
+    "side",
+    "line"
   ];
   const rows = bets.map((b) =>
     [
@@ -128,7 +145,9 @@ export function betsToCsv(bets: TrackedBet[]): string {
       b.netProfit.toFixed(2),
       b.returnedAmount.toFixed(2),
       b.closingDecimalOdds?.toFixed(4) ?? "unavailable",
-      (b.notes ?? "").replace(/,/g, ";")
+      (b.notes ?? "").replace(/,/g, ";"),
+      b.side ?? "",
+      b.line ?? ""
     ].join(",")
   );
   return [header.join(","), ...rows].join("\n");

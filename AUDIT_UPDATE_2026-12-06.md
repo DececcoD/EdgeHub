@@ -1,6 +1,6 @@
 # EdgeHub: traceability matrix and scorecard, updated after the Foundation Stabilization Sprint
 
-Update date: 2026-12-06 · Repository at commit `0f75900` (branch `main`, clean, not pushed) · Sprint stage 9 of 9.
+Update date: 2026-12-06 · Repository at commit `0f75900` (branch `main`, clean, not pushed) · Sprint stage 9 of 9. · **Superseded in part by `AUDIT_UPDATE_2026-12-07.md`** (backlog #6: M12.02 and M15.01–M15.04, security findings #7 and #8).
 
 This updates **`EdgeHub_Audit_2026-12-05.md`** (in Downloads; baseline commit `6764a58`), scored against the same requirements document (`Betting_Platform_Claude_Audit.md`, unchanged). It uses the same seven statuses and the same rule: **Verified** means confirmed by passing tests that exercise the requirement, or by watching it work on live data. A status moves only if the requirement's acceptance criteria are now met, not merely because work was done on it.
 

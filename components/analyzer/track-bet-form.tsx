@@ -11,6 +11,8 @@ export function TrackBetForm({
   leagueKey,
   marketType,
   selectionLabel,
+  side,
+  line,
   quotes
 }: {
   eventId: string;
@@ -18,6 +20,9 @@ export function TrackBetForm({
   leagueKey: LeagueKey;
   marketType: MarketType;
   selectionLabel: string;
+  /** The outcome's own side and line (OutcomeView.side/point), stored so spread and total bets can settle themselves. */
+  side: "home" | "away" | "over" | "under";
+  line: number | null;
   quotes: BookQuote[];
 }) {
   const router = useRouter();
@@ -51,6 +56,8 @@ export function TrackBetForm({
             leagueKey,
             marketType,
             selectionLabel,
+            side,
+            line,
             sportsbookKey: bookKey,
             oddsAmerican: odds,
             stakeAmount: stake,

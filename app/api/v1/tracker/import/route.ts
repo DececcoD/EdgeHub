@@ -44,6 +44,8 @@ export async function POST(request: Request) {
         oddsAmerican: row.oddsAmerican,
         stakeAmount: row.stakeAmount,
         notes: row.notes,
+        side: row.side,
+        line: row.line,
         source: "csv_import"
       })
     );

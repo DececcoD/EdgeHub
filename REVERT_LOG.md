@@ -497,3 +497,48 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207020000_rg_break
 ## Change log
 
 - **2026-12-07**: migration applied to the local database (new tables only; 1 user, 14,324 snapshots before and after, both new tables empty); committed and pushed with founder approval.
+
+---
+
+# Revert log - spread and total auto-settlement from the recorded line (2026-12-07)
+
+Backlog #2 leftover (audit M12.01 gap).
+
+## Restore point
+
+- Git tag `pre-line-settlement` = `eade29e` (stage D, the commit before this change).
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-line-settlement-20261207.dump` (sha256 starts `2292bf7a92b76aeb`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261207030000_bet_line` adds two nullable columns to `bet_entries` (`selectionSide`, `line`); existing rows unchanged |
+| Rules | new `lib/tracker/bet-line.ts`; `lib/tracker/settlement.ts` |
+| Storage and type | `lib/types.ts`, `lib/mock/user-data.ts`, `lib/db/user-activity.ts` |
+| Capture | `app/api/v1/tracker/route.ts`, `lib/api/schemas.ts`, `components/analyzer/track-bet-form.tsx`, `app/(app)/analyzer/[outcomeId]/page.tsx`, `components/tracker/create-bet-form.tsx`, `lib/tracker/csv.ts`, `app/api/v1/tracker/import/route.ts` |
+| Tests | `lib/tracker/{bet-line,settlement,csv,auto-settle}.test.ts`, `lib/db/bet-line.integration.test.ts`, `e2e/bet-line.spec.ts`, `scripts/regression-real.ts`, `.github/workflows/ci.yml` |
+| Docs | `DECISIONS.md`, this file; `AUDIT_UPDATE_2026-12-07.md` (scorecard after backlog #6, done in the same session) |
+
+## Rollback options
+
+### A. Code only
+
+`git revert --no-commit <commit>`, rebuild and restart. The columns stay and are ignored; spread and total bets go back to manual settlement. Bets already auto-settled keep their results and their audit rows.
+
+### B. Also drop the columns
+
+After A, and only if no line data needs keeping (export it first):
+
+```sql
+ALTER TABLE "bet_entries" DROP COLUMN "selectionSide", DROP COLUMN "line";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207030000_bet_line';
+```
+
+### C. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, so prefer A.
+
+## Change log
+
+- **2026-12-07**: migration applied to the local database (0 bets, 60 events, 14,324 snapshots before and after); committed with founder approval (not pushed).

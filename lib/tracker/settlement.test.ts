@@ -39,6 +39,8 @@ function bet(overrides: Partial<TrackedBet> = {}): TrackedBet {
     currency: "USD",
     status: "open",
     closingDecimalOdds: null,
+    side: null,
+    line: null,
     netProfit: 0,
     returnedAmount: 0,
     createdAt: "2026-09-27T16:00:00Z",
@@ -87,14 +89,57 @@ describe("evaluateBetSettlement", () => {
     expect(result).toMatchObject({ confidence: 0, suggestedStatus: null, reason: "no_matching_event" });
   });
 
-  it("spread bets are never auto-settled, even with an exact event match - no stored line value", () => {
-    const result = evaluateBetSettlement(bet({ marketType: "spread", selectionLabel: "Ravens +3.5" }), [finalEvent()]);
-    expect(result).toMatchObject({ confidence: 0, suggestedStatus: null, reason: "insufficient_data_spread_total" });
+  // finalEvent(): Ravens (away) 24 @ Cowboys (home) 20 - Ravens by 4, total 44.
+  it("spread and total bets without a recorded line are left for the user, even with an exact event match", () => {
+    expect(evaluateBetSettlement(bet({ marketType: "spread", selectionLabel: "Ravens +3.5" }), [finalEvent()])).toMatchObject({ confidence: 0, suggestedStatus: null, reason: "insufficient_data_spread_total" });
+    expect(evaluateBetSettlement(bet({ marketType: "total", selectionLabel: "Over 47.5" }), [finalEvent()]).reason).toBe("insufficient_data_spread_total");
   });
 
-  it("total bets are never auto-settled either", () => {
-    const result = evaluateBetSettlement(bet({ marketType: "total", selectionLabel: "Over 47.5" }), [finalEvent()]);
-    expect(result.reason).toBe("insufficient_data_spread_total");
+  it.each([
+    ["Ravens +3.5", "away", 3.5, "won"],
+    ["Ravens -3.5", "away", -3.5, "won"],
+    ["Ravens -4", "away", -4, "push"],
+    ["Ravens -4.5", "away", -4.5, "lost"],
+    ["Cowboys +4.5", "home", 4.5, "won"],
+    ["Cowboys +4", "home", 4, "push"],
+    ["Cowboys -3.5", "home", -3.5, "lost"],
+    ["Cowboys +0", "home", 0, "lost"]
+  ] as const)("spread %s settles %s/%s -> %s at full confidence on an exact match", (label, side, line, expected) => {
+    const result = evaluateBetSettlement(bet({ marketType: "spread", selectionLabel: label, side, line }), [finalEvent()]);
+    expect(result).toMatchObject({ confidence: CONFIDENCE_EXACT_ID_MATCH, suggestedStatus: expected, reason: "matched_final_result" });
+  });
+
+  it.each([
+    ["Over 43.5", "over", 43.5, "won"],
+    ["Over 44", "over", 44, "push"],
+    ["Over 44.5", "over", 44.5, "lost"],
+    ["Under 47.5", "under", 47.5, "won"],
+    ["Under 44", "under", 44, "push"],
+    ["Under 40.5", "under", 40.5, "lost"]
+  ] as const)("total %s -> %s", (label, side, line, expected) => {
+    expect(evaluateBetSettlement(bet({ marketType: "total", selectionLabel: label, side, line }), [finalEvent()]).suggestedStatus).toBe(expected);
+  });
+
+  it("a quarter line splits the stake, so it is never settled automatically", () => {
+    const result = evaluateBetSettlement(bet({ marketType: "spread", selectionLabel: "Ravens -3.25", side: "away", line: -3.25 }), [finalEvent()]);
+    expect(result).toMatchObject({ suggestedStatus: null, reason: "insufficient_data_spread_total" });
+    expect(result.detail).toContain("splits the stake");
+  });
+
+  it("a recorded side the selection label contradicts is never settled", () => {
+    expect(evaluateBetSettlement(bet({ marketType: "spread", selectionLabel: "Ravens +3.5", side: "home", line: 3.5 }), [finalEvent()])).toMatchObject({ suggestedStatus: null, reason: "line_conflict" });
+    expect(evaluateBetSettlement(bet({ marketType: "total", selectionLabel: "Under 47.5", side: "over", line: 47.5 }), [finalEvent()])).toMatchObject({ suggestedStatus: null, reason: "line_conflict" });
+  });
+
+  it("a CSV-imported spread bet with its line gets a suggestion below the auto-confirm line, never an automatic settlement", () => {
+    const result = evaluateBetSettlement(bet({ eventId: "import_3_1", marketType: "spread", selectionLabel: "Ravens +3.5", side: "away", line: 3.5 }), [finalEvent()]);
+    expect(result).toMatchObject({ confidence: CONFIDENCE_FUZZY_NAME_MATCH, suggestedStatus: "won" });
+    expect(result.confidence).toBeLessThan(AUTO_SETTLE_CONFIDENCE_THRESHOLD);
+  });
+
+  it("no final score yet: nothing is suggested", () => {
+    const result = evaluateBetSettlement(bet({ marketType: "total", selectionLabel: "Over 43.5", side: "over", line: 43.5 }), [finalEvent({ homeScore: null, awayScore: null })]);
+    expect(result.suggestedStatus).toBeNull();
   });
 
   it("selectionLabel that doesn't clearly name either team never guesses a side", () => {

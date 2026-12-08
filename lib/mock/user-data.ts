@@ -67,6 +67,9 @@ export interface CreateBetInput {
   oddsAmerican: number;
   stakeAmount: number;
   notes?: string;
+  /** Bettor's side and line for spread/total (lib/tracker/bet-line.ts); omitted = not recorded. */
+  side?: "home" | "away" | "over" | "under" | null;
+  line?: number | null;
   /** Where the bet came from - "manual" (default) or "csv_import". */
   source?: "manual" | "csv_import";
 }
@@ -97,6 +100,8 @@ export function createBet(input: CreateBetInput): TrackedBet {
     currency: "USD",
     status: "open",
     closingDecimalOdds: null,
+    side: input.side ?? null,
+    line: input.line ?? null,
     notes: input.notes,
     netProfit: settled.netProfit,
     returnedAmount: settled.returnedAmount,

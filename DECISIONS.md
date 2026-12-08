@@ -479,3 +479,27 @@ Backlog #6, audit M15.04. This replaces the "Pause my account" button that did n
 **Test note:** the e2e breaks spec sends its own `x-forwarded-for` so its four signups don't trip the shared per-client signup limit (10 a minute) in the full run. The limiter is unchanged.
 
 **Process note:** regenerating the Prisma client needed the app and the ESPN watcher stopped again. Both were restarted on the new build.
+
+## Engineering decision: spread and total bets settle themselves from their recorded line (2026-12-07)
+
+Backlog #2 leftover (audit M12.01 gap). Until now, spread and total bets were never auto-settled: the bet stored no line, so won, lost or push couldn't be worked out without guessing (see the 2026-09-28 settlement note above).
+
+**What it does**
+- **Storage:** two optional columns on `bet_entries`: `selectionSide` and `line`, from the bettor's side as the outcome is offered. Spread: `home`/`away` and that side's own line ("Ravens +3.5" on the away team is `away`, `3.5`). Total: `over`/`under` and the total. This is the same value `OutcomeView.point` already carries (`lib/markets/outcome-views.ts`), so the Analyzer stores exactly what the user saw.
+- **Capture:**
+  - Analyzer "Track this bet": side and line taken from the outcome, automatically.
+  - Manual tracker form: optional team or over/under, and line, for spread and total.
+  - CSV: optional `side` and `line` columns. Files without them import as before, and the export now includes them so it re-imports.
+  - API: `POST /api/v1/tracker` accepts `side` and `line`. A side that doesn't fit the market, or a side without a line (or the reverse), is refused with a reason.
+- **Settlement (`lib/tracker/bet-line.ts`, `lib/tracker/settlement.ts`):** spread margin = the side's score difference + line; total = the score sum against the line; above 0 won, below lost, exactly 0 push. Same confidence tiers as moneyline: an exact event match (Analyzer bets) auto-confirms; a fuzzy name match (manual and CSV bets) is only suggested for one-click confirmation (founder threshold 0.9, unchanged).
+- **Never guessed:**
+  - no recorded line: settled by hand, as before (every existing bet);
+  - quarter lines (e.g. −3.25): they split the stake across two lines, which the tracker doesn't model;
+  - a recorded side the selection's own label contradicts (side `home` on "Ravens +3.5" when the Ravens are away; "Under" recorded as over): reported as `line_conflict`;
+  - no final score.
+
+**Existing data:** the live database has no tracked bets, so nothing to backfill. Existing and future bets without a line are unchanged. Lines are not parsed out of free-text selection labels: a label like "Celtics -3.5" usually means what it says, but "usually" isn't good enough for someone's money. The mock demo's seeded bets are already settled and were left as they are.
+
+**Found while verifying, not changed here:** in real data mode, games become final only through `npm run ingest:results` (Odds API scores), part of the ingest loop that is currently stopped. All 60 games in the local database are still "scheduled", so no bet of any kind, moneyline included, can auto-settle in real mode until results ingestion is scheduled (audit §7 #9, waiting on hosting). ESPN's final scores are deliberately not used for settlement (2026-12-05 decision: cross-check only).
+
+**Process note:** regenerating the Prisma client needed the app and the ESPN watcher stopped again; both were restarted on the new build.
