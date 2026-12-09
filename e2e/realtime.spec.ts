@@ -17,10 +17,10 @@ test("tick propagation: Simulate market tick on one tab flashes another, untouch
 
   await tabA.goto("/markets");
   await tabB.goto("/markets");
-  await expect(tabA.getByText("Live", { exact: true })).toBeVisible();
-  await expect(tabB.getByText("Live", { exact: true })).toBeVisible();
+  await expect(tabA.getByText("Connected", { exact: true })).toBeVisible();
+  await expect(tabB.getByText("Connected", { exact: true })).toBeVisible();
 
-  const dotB = tabB.locator('[title="Real-time odds push connection"] span').first();
+  const dotB = tabB.locator('[title^="Update connection:"] span').first();
 
   await tabA.getByRole("button", { name: "Simulate market tick" }).click();
   await expect(dotB).toHaveClass(/animate-tick-up/, { timeout: 5000 });
@@ -37,7 +37,7 @@ test("alert firing: a tick on one tab shows a live toast on another tab", async 
 
   await tabA.goto("/markets");
   await tabB.goto("/dashboard");
-  await expect(tabB.getByText("Live", { exact: true })).toBeVisible();
+  await expect(tabB.getByText("Connected", { exact: true })).toBeVisible();
 
   // Quiet hours disabled (start === end) and cooldown 0, per lib/alerts/
   // evaluate.ts, so this fires on the very next tick deterministically -

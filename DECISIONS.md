@@ -670,3 +670,12 @@ Follows scheduled ingestion: results arrived on a schedule, but bets settled onl
 With per-request rendering removed (mutation check), it fails on exactly the ten formerly static pages, the same way the earlier attempt broke.
 
 **Unchanged, and still open:** with `AUTH_PROVIDER=clerk`, Clerk's scripts and API live on Clerk's domains, which `connect-src`/`img-src`/`frame-src` don't list (they didn't before either). Clerk mode was never run against a real account (finding #14). Before turning it on, add Clerk's domains, using Clerk's `createContentSecurityPolicyHeaders` as a reference.
+
+## Product decision: the top-bar dot says "Connected", not "Live" (2026-12-08)
+
+**Founder decision.** The dot reports the page's update connection (the `/api/v1/stream` event source), which refreshes the page when new prices arrive and shows alert toasts. It said "Live" whenever that connection was open, even when the prices were hours old. That's normal on the free data plan, and it sat right beside the data-status banner's "Prices aren't live".
+
+- **States are now** Connected / Connecting / Offline.
+- **The tooltip** explains that price age is shown on each price and in the banner.
+- **The Alerts page subtitle**, which pointed users to "the Live indicator", now says new triggers appear without reloading while the top bar says Connected.
+- **Rejected alternative:** showing "Live" only while prices are fresh. It would make the dot depend on data age as well as the connection, and the banner already covers price age.

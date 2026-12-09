@@ -61,11 +61,13 @@ export function LiveIndicator() {
         ? "bg-caution"
         : "bg-risk";
 
-  const label = state === "live" ? "Live" : state === "connecting" ? "Connecting" : "Offline";
+  // "Connected", not "Live": this is the update connection, not the age of the prices, which can be
+  // hours old while connected (founder decision 2026-12-08). Price age: freshness badges and the data-status banner.
+  const label = state === "live" ? "Connected" : state === "connecting" ? "Connecting" : "Offline";
 
   return (
     <>
-      <span className="flex items-center gap-1.5 text-xs text-paper-muted dark:text-ink-muted" title="Real-time odds push connection">
+      <span className="flex items-center gap-1.5 text-xs text-paper-muted dark:text-ink-muted" title="Update connection: while connected, this page updates itself when new prices or alerts arrive. How old prices are is shown on each price, and in a banner when they aren't live.">
         <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
         {label}
       </span>

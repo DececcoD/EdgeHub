@@ -852,3 +852,13 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208030000_ingestio
 ## Change log
 
 - **2026-12-08**: built and tested; no database change; test:real 94/94 against the rebuilt app (every script on /, /login, /dashboard and /markets carries the nonce; database identical before and after); committed with founder approval (not pushed).
+
+---
+
+# Revert log - "Connected" label (2026-12-08)
+
+- **Restore point:** git tag `pre-connected-label` = `a99766d`.
+- **Database backup:** `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-connected-label-20261208.dump` (sha256 starts `421869d9ffae2b10`). No schema or data change.
+- **Files:** `components/realtime/live-indicator.tsx` (label, tooltip), `app/(app)/alerts/page.tsx` (subtitle), `e2e/realtime.spec.ts` (expects the new label).
+- **Rollback:** `git revert --no-commit <commit>`, rebuild, restart the app.
+- **2026-12-08**: built and tested (e2e 82/82); test:real 94/94 against the rebuilt app (database identical before and after); committed with founder approval (not pushed).

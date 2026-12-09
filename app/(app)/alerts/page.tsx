@@ -65,7 +65,7 @@ export default async function AlertsPage({
       </Panel>
 
       <Panel>
-        <PanelHeader title="Recent triggers" subtitle="Fires live on every market tick - see the Live indicator in the top bar" />
+        <PanelHeader title="Recent triggers" subtitle="Checked each time new prices arrive; while the top bar says Connected, new triggers appear here without reloading" />
         {recentEvents.length === 0 ? (
           <EmptyState title="Nothing triggered yet" description="Firing conditions are checked on every market tick (try 'Simulate market tick' on Markets)." />
         ) : (
