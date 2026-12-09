@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cashMovementEntry, cashSummary, creditedSoFar, entriesForExistingBet, expectedBalance, reconcile, reversalOf, settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft } from "./entries";
+import { cashMovementEntry, cashSummary, creditedSoFar, entriesForExistingPosition, expectedPositionBalance, reconcilePositions, entriesForExistingBet, expectedBalance, reconcile, reversalOf, settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft } from "./entries";
 import { settleBet, type BetStatus } from "../calc/settlement";
 import { createUser } from "../auth/user-store";
 import * as mem from "../mock/user-data";
@@ -108,7 +108,7 @@ describe("ledger in the memory store", () => {
 
 describe("cash movements (pure, audit M12.04)", () => {
   const NOW = new Date(AT);
-  const entry = (over: Partial<LedgerEntry>): LedgerEntry => ({ id: "c1", userId: "u", betEntryId: null, type: "deposit", amount: 100, effectiveAt: AT, sportsbookKey: null, reversesId: null, ...over });
+  const entry = (over: Partial<LedgerEntry>): LedgerEntry => ({ id: "c1", userId: "u", betEntryId: null, predictionPositionId: null, type: "deposit", amount: 100, effectiveAt: AT, sportsbookKey: null, reversesId: null, ...over });
 
   it("signs from the account's side: deposit in, withdrawal and fee out", () => {
     expect(cashMovementEntry("deposit", 100, AT, NOW)).toEqual({ ok: true, draft: { type: "deposit", amount: 100, effectiveAt: AT } });
@@ -167,5 +167,51 @@ describe("cash movements in the memory store", () => {
     expect(mem.exportUserData(u.userId).ledgerEntries).toHaveLength(3);
     expect(mem.listLedgerEntries(other.userId)).toEqual([]);
     expect(mem.deleteUserData(u.userId).ledgerEntries).toBe(3);
+  });
+});
+
+describe("prediction positions in the ledger", () => {
+  it("expected balance: -stake while open, else the net profit", () => {
+    expect(expectedPositionBalance({ id: "p", stakeAmount: 10, status: "open", netProfit: 0 })).toBe(-10);
+    expect(expectedPositionBalance({ id: "p", stakeAmount: 10, status: "won", netProfit: 23.333 })).toBe(23.33);
+    expect(expectedPositionBalance({ id: "p", stakeAmount: 10, status: "void", netProfit: 0 })).toBe(0);
+  });
+
+  it("reconcile lists positions that don't add up, ignores bet and cash rows, and backfill rebuilds them", () => {
+    const positions = [
+      { id: "p1", stakeAmount: 10, status: "lost" as const, netProfit: -10 },
+      { id: "p2", stakeAmount: 5, status: "open" as const, netProfit: 0 }
+    ];
+    const entries = [
+      { predictionPositionId: "p1", amount: -10 },
+      { predictionPositionId: "p1", amount: 0 },
+      { predictionPositionId: null, amount: 500 }, // cash
+      { predictionPositionId: null, amount: -5 } // a bet's stake
+    ];
+    expect(reconcilePositions(positions, entries)).toEqual([{ positionId: "p2", expected: -5, actual: 0 }]);
+    const rebuilt = entriesForExistingPosition({ stakeAmount: 10, placedAt: AT, status: "won", returnedAmount: 33.33, settledAt: AT });
+    expect(rebuilt).toEqual([{ type: "stake", amount: -10, effectiveAt: AT }, { type: "settlement", amount: 33.33, effectiveAt: AT }]);
+  });
+
+  it("memory store: reconciles after every random status change; bets' reconciliation unaffected; exported and deleted", () => {
+    let x = 7;
+    const r = () => ((x = (x * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    const u = createUser(`pos-ledger-${Date.now()}@example.com`);
+    const STATUSES = ["won", "lost", "void", "open"] as const;
+    for (let n = 0; n < 30; n++) {
+      const stake = Math.round((1 + r() * 100) * 100) / 100;
+      const price = [0.07, 0.3, 0.5, 0.62, 0.97][Math.floor(r() * 5)]!;
+      const p = mem.createPredictionPosition({ userId: u.userId, provider: "kalshi", providerMarketId: `m${n}`, marketTitle: "Will it?", outcomeLabel: "Yes", entryPrice: price, stakeAmount: stake, placedAt: AT });
+      for (let step = 0; step < 5; step++) {
+        const status = STATUSES[Math.floor(r() * STATUSES.length)]!;
+        mem.settleTrackedPredictionPosition(u.userId, p.id, status);
+        expect(reconcilePositions(mem.listPredictionPositions(u.userId), mem.listLedgerEntries(u.userId)), `position ${n} step ${step} -> ${status}`).toEqual([]);
+      }
+    }
+    const entries = mem.listLedgerEntries(u.userId);
+    expect(entries.every((e) => e.betEntryId === null && e.predictionPositionId)).toBe(true);
+    expect(reconcile(mem.listBets(u.userId), entries)).toEqual([]);
+    expect(mem.exportUserData(u.userId).ledgerEntries).toHaveLength(entries.length);
+    expect(mem.deleteUserData(u.userId).ledgerEntries).toBe(entries.length);
   });
 });

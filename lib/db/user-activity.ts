@@ -125,6 +125,7 @@ const toLedgerEntry = (r: LedgerRow): LedgerEntry => ({
   id: r.id,
   userId: r.userId,
   betEntryId: r.betEntryId,
+  predictionPositionId: r.predictionPositionId,
   type: r.type as LedgerEntryType,
   amount: Number(r.amount),
   effectiveAt: r.effectiveAt.toISOString(),
@@ -263,7 +264,9 @@ export async function createPredictionPosition(input: CreatePredictionPositionIn
       placedAt: new Date(input.placedAt),
       notesEncrypted: encryptNote(input.notes),
       netProfit: money(settled.netProfit),
-      returnedAmount: money(settled.returnedAmount)
+      returnedAmount: money(settled.returnedAmount),
+      // the ledger, in the same write (as for bets)
+      ledgerEntries: { create: [{ userId: input.userId, ...ledgerData(stakeEntry(input.stakeAmount, input.placedAt)) }] }
     }
   });
   return toPosition(row);
@@ -284,7 +287,12 @@ export async function settleTrackedPredictionPosition(
     const row = await tx.predictionPosition.findFirst({ where: { id: positionId, userId } });
     if (!row) return null;
     const settled = settlePredictionPosition({ stakeAmount: Number(row.stakeAmount), entryPrice: Number(row.entryPrice), status });
-    const history = [...((row.history ?? []) as PredictionPosition["history"]), { changedAt: new Date().toISOString(), field: "status", from: row.status, to: status }];
+    const changedAt = new Date().toISOString();
+    const history = [...((row.history ?? []) as PredictionPosition["history"]), { changedAt, field: "status", from: row.status, to: status }];
+    // ledger: reverse any earlier credit, then book the new result (lib/ledger/entries.ts)
+    const sofar = (await tx.ledgerEntry.findMany({ where: { predictionPositionId: row.id }, orderBy: { seq: "asc" } })).map((e) => ({ type: e.type as LedgerEntryType, amount: Number(e.amount), effectiveAt: e.effectiveAt.toISOString() }));
+    const drafts = settlementEntries(sofar, status, money(settled.returnedAmount), changedAt);
+    if (drafts.length) await tx.ledgerEntry.createMany({ data: drafts.map((d) => ({ userId, predictionPositionId: row.id, ...ledgerData(d) })) });
     const updated = await tx.predictionPosition.update({
       where: { id: row.id },
       data: {

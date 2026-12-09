@@ -33,8 +33,10 @@ export interface LedgerEntryDraft {
 export interface LedgerEntry extends LedgerEntryDraft {
   id: string;
   userId: string;
-  /** Null for cash movements. */
+  /** Null for cash movements and prediction positions. */
   betEntryId: string | null;
+  /** Set for a prediction-market position's entries; at most one of the two owners is set. */
+  predictionPositionId: string | null;
   /** Cash movements: the sportsbook account, if the user named one. */
   sportsbookKey: string | null;
   /** A reversal: the entry it undoes. */
@@ -106,6 +108,48 @@ export function entriesForExistingBet(bet: { stakeAmount: number; oddsDecimal: n
   return out;
 }
 
+
+// ---------------------------------------------------------------------------
+// Prediction-market positions (Kalshi/Polymarket). The same entries as a bet:
+// a stake when logged, then settlement/correction from settlementEntries().
+// Their statuses (open, won, lost, void) are a subset of a bet's and there is
+// no cash-out, so nothing is ever partly at risk: open = -stake, else netProfit.
+// ---------------------------------------------------------------------------
+
+export interface PositionForReconcile {
+  id: string;
+  stakeAmount: number;
+  status: "open" | "won" | "lost" | "void";
+  netProfit: number;
+}
+
+export interface PositionLedgerMismatch {
+  positionId: string;
+  expected: number;
+  actual: number;
+}
+
+export const expectedPositionBalance = (p: PositionForReconcile) => cents(p.status === "open" ? -p.stakeAmount : p.netProfit);
+
+/** Positions whose ledger doesn't add up to what the position shows, including positions with no entries. */
+export function reconcilePositions(positions: PositionForReconcile[], entries: Pick<LedgerEntry, "predictionPositionId" | "amount">[]): PositionLedgerMismatch[] {
+  const sums = new Map<string, number>();
+  for (const e of entries) if (e.predictionPositionId) sums.set(e.predictionPositionId, (sums.get(e.predictionPositionId) ?? 0) + e.amount);
+  const out: PositionLedgerMismatch[] = [];
+  for (const p of positions) {
+    const actual = cents(sums.get(p.id) ?? 0);
+    const expected = expectedPositionBalance(p);
+    if (Math.abs(actual - expected) > 0.005) out.push({ positionId: p.id, expected, actual });
+  }
+  return out;
+}
+
+/** Entries that rebuild an existing position's ledger from its current state (backfill). */
+export function entriesForExistingPosition(p: { stakeAmount: number; placedAt: string; status: PositionForReconcile["status"]; returnedAmount: number; settledAt: string | null }): LedgerEntryDraft[] {
+  const out = [stakeEntry(p.stakeAmount, p.placedAt)];
+  if (p.status !== "open") out.push(...settlementEntries(out, p.status, p.returnedAmount, p.settledAt ?? p.placedAt));
+  return out;
+}
 
 // ---------------------------------------------------------------------------
 // Cash movements (audit M12.04): deposits, withdrawals and fees.

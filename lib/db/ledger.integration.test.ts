@@ -122,6 +122,50 @@ describe.skipIf(!enabled)("Postgres bet ledger (integration)", () => {
     expect(await prisma.ledgerEntry.count({ where: { userId } })).toBe(0);
   });
 
+  it("prediction positions: same entries as the memory store, reconcile at every step, backfill, and a row can't belong to a bet and a position", async () => {
+    const userId = await db.ensureUserForEmail(`pos-${run}@example.com`, "UTC");
+    const memUser = `pos-parity-${run}`;
+    const posInput = (u: string) => ({ userId: u, provider: "kalshi" as const, providerMarketId: "KX-TEST", marketTitle: "Will it?", outcomeLabel: "Yes", entryPrice: 0.3, stakeAmount: 10, placedAt: "2026-12-01T00:00:00.000Z" });
+    const pos = await db.createPredictionPosition(posInput(userId));
+    const memPos = mem.createPredictionPosition(posInput(memUser));
+    for (const status of ["won", "lost", "open", "void"] as const) {
+      await db.settleTrackedPredictionPosition(userId, pos.id, status);
+      mem.settleTrackedPredictionPosition(memUser, memPos.id, status);
+      expect(await ledger.findPositionLedgerMismatches(userId), status).toEqual([]);
+    }
+    const strip = (e: { type: string; amount: number }) => [e.type, e.amount];
+    const stored = await db.listLedgerEntries(userId);
+    expect(stored.map(strip)).toEqual(mem.listLedgerEntries(memUser).map(strip));
+    expect(stored.map(strip)).toEqual([
+      ["stake", -10],
+      ["settlement", 33.33],
+      ["correction", -33.33],
+      ["settlement", 0],
+      ["settlement", 10]
+    ]);
+    expect(stored.every((e) => e.predictionPositionId === pos.id && e.betEntryId === null)).toBe(true);
+    expect(await ledger.findLedgerMismatches(userId)).toEqual([]); // bet reconciliation ignores position rows
+
+    // backfill: a position logged before the ledger covered positions
+    const older = await db.createPredictionPosition(posInput(userId));
+    await db.settleTrackedPredictionPosition(userId, older.id, "won");
+    await prisma.ledgerEntry.deleteMany({ where: { predictionPositionId: older.id } });
+    expect((await ledger.findPositionLedgerMismatches(userId)).map((m) => m.positionId)).toEqual([older.id]);
+    expect((await ledger.backfillLedger({ apply: false })).positionsWithoutLedger).toBeGreaterThanOrEqual(1);
+    await ledger.backfillLedger({ apply: true });
+    expect(await ledger.findPositionLedgerMismatches(userId)).toEqual([]);
+    expect(await prisma.ledgerEntry.count({ where: { predictionPositionId: older.id } })).toBe(2);
+    expect((await ledger.backfillLedger({ apply: true })).entriesWritten).toBe(0);
+
+    // the database refuses a row owned by both a bet and a position
+    const bet = await db.createBet(input(userId));
+    await expect(
+      prisma.ledgerEntry.create({ data: { userId, betEntryId: bet.id, predictionPositionId: pos.id, type: "stake", amount: -1, effectiveAt: new Date() } })
+    ).rejects.toThrow(/ledger_entries_one_owner/);
+    // and a position with ledger rows can't be deleted out from under them
+    await expect(prisma.predictionPosition.delete({ where: { id: pos.id } })).rejects.toThrow();
+  });
+
   it("one user's ledger is never visible to another", async () => {
     const a = await db.ensureUserForEmail(`ledger-a-${run}@example.com`, "UTC");
     const b = await db.ensureUserForEmail(`ledger-b-${run}@example.com`, "UTC");

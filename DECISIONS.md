@@ -541,3 +541,16 @@ M12 acceptance: "deposits are not profits".
 - **Guards:** the route has the same eligibility and write rate-limit guards as the other tracker routes (both coverage tests pick it up).
 
 **Not done:** nothing is read from sportsbooks; it is the user's own record. There is no balance per sportsbook: we don't know the starting balance, and "balance" would suggest data we don't have. Prediction-market positions still have no ledger entries.
+
+## Engineering decision: prediction-market positions in the ledger (2026-12-08)
+
+Follows the cash-movements stage, so every money figure the app tracks now has ledger entries.
+
+**What it does**
+- **Same entries as a bet:** a Kalshi or Polymarket position writes a `stake` entry when logged, and `settlement`/`correction` entries when its result changes, from the same `settlementEntries()` rule. They are written in the same transaction as the position (Postgres) or the same call (memory store).
+- **One owner per row:** new nullable `predictionPositionId`, with a database CHECK that a ledger row belongs to at most one bet or one position. A row with neither is a cash movement. Deleting a position that has ledger rows is refused (`RESTRICT`, as for bets); account deletion and the `test:real` cleanup delete the ledger rows first.
+- **Invariant:** a position's entries add up to −stake while open, otherwise its net profit. There is no cash-out for positions, so nothing is ever partly at risk.
+- **Tools:** `npm run ledger -- check` now also reports positions, and `backfill` covers positions logged before this change. The settle date is taken from the position's last status change.
+- **Unchanged:** position settlement figures, the Predictions page, limits and Portfolio. Bet reconciliation and cash totals ignore position rows.
+
+**Existing data:** no positions in the live database; backfill dry run 0.

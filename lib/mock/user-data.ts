@@ -124,9 +124,9 @@ export function listBets(userId: string): TrackedBet[] {
 // Bet ledger (backlog #11) - same entries as Postgres, see lib/ledger/entries.ts.
 const ledgerByUser = new Map<string, LedgerEntry[]>();
 let ledgerSeq = 1;
-function addLedger(userId: string, betEntryId: string | null, drafts: LedgerEntryDraft[], extra: { sportsbookKey?: string | null; reversesId?: string | null } = {}): LedgerEntry[] {
+function addLedger(userId: string, betEntryId: string | null, drafts: LedgerEntryDraft[], extra: { sportsbookKey?: string | null; reversesId?: string | null; predictionPositionId?: string | null } = {}): LedgerEntry[] {
   const list = ledgerByUser.get(userId) ?? [];
-  const added = drafts.map((d) => ({ ...d, id: `ledger_${(ledgerSeq++).toString(36)}`, userId, betEntryId, sportsbookKey: extra.sportsbookKey ?? null, reversesId: extra.reversesId ?? null }));
+  const added = drafts.map((d) => ({ ...d, id: `ledger_${(ledgerSeq++).toString(36)}`, userId, betEntryId, predictionPositionId: extra.predictionPositionId ?? null, sportsbookKey: extra.sportsbookKey ?? null, reversesId: extra.reversesId ?? null }));
   list.push(...added);
   ledgerByUser.set(userId, list);
   return added;
@@ -221,6 +221,7 @@ export function createPredictionPosition(input: CreatePredictionPositionInput): 
   const list = predictionPositionsByUser.get(input.userId) ?? [];
   list.unshift(position);
   predictionPositionsByUser.set(input.userId, list);
+  addLedger(input.userId, null, [stakeEntry(input.stakeAmount, input.placedAt)], { predictionPositionId: position.id }); // ledger, as for bets
   return position;
 }
 
@@ -241,7 +242,10 @@ export function settleTrackedPredictionPosition(
   const previousStatus = position.status;
   const settled = settlePredictionPosition({ stakeAmount: position.stakeAmount, entryPrice: position.entryPrice, status });
 
-  position.history.push({ changedAt: new Date().toISOString(), field: "status", from: previousStatus, to: status });
+  const changedAt = new Date().toISOString();
+  const sofar = listLedgerEntries(userId).filter((e) => e.predictionPositionId === positionId);
+  addLedger(userId, null, settlementEntries(sofar, status, settled.returnedAmount, changedAt), { predictionPositionId: positionId });
+  position.history.push({ changedAt, field: "status", from: previousStatus, to: status });
   position.status = status;
   position.netProfit = settled.netProfit;
   position.returnedAmount = settled.returnedAmount;

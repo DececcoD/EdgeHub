@@ -222,6 +222,12 @@ async function main() {
     const settled = await api("PATCH", `/api/v1/predictions/positions/${id}`, { status: "won", closingPrice: 1 });
     check("position settles (stake 10 at 0.50 wins 10)", settled.status === 200 && Math.abs(settled.json.data.netProfit - 10) < 0.01, `${settled.json?.data?.netProfit}`);
     check("position stored in Postgres", (await prisma.predictionPosition.count({ where: { id } })) === 1);
+    // ledger: positions write the same entries as bets
+    const posLedger = await prisma.ledgerEntry.findMany({ where: { predictionPositionId: id }, orderBy: { seq: "asc" } });
+    check("position ledger: stake then win, summing to the profit", posLedger.map((e) => `${e.type} ${Number(e.amount)}`).join(", ") === "stake -10, settlement 20" && posLedger.every((e) => e.betEntryId === null), posLedger.map((e) => `${e.type} ${e.amount}`).join("; "));
+    const reopened = await api("PATCH", `/api/v1/predictions/positions/${id}`, { status: "void" });
+    const afterVoid = await prisma.ledgerEntry.findMany({ where: { predictionPositionId: id }, orderBy: { seq: "asc" } });
+    check("position ledger: a changed result is reversed, not edited", reopened.status === 200 && afterVoid.map((e) => e.type).join(",") === "stake,settlement,correction,settlement" && Math.abs(afterVoid.reduce((t, e) => t + Number(e.amount), 0)) < 0.01);
   });
 
   await guard("alert round trip", async () => {
@@ -339,6 +345,7 @@ async function cleanup() {
     await prisma.betEntry.deleteMany({ where: { id } });
   }
   if (created.ledger.length) await prisma.ledgerEntry.deleteMany({ where: { id: { in: created.ledger } } }); // M12.04 cash rows this run wrote
+  if (created.positions.length) await prisma.ledgerEntry.deleteMany({ where: { predictionPositionId: { in: created.positions } } }); // their ledger rows first (RESTRICT)
   if (created.positions.length) await prisma.predictionPosition.deleteMany({ where: { id: { in: created.positions } } });
   for (const id of created.alerts) await api("DELETE", `/api/v1/alerts/${id}`);
   for (const outcomeId of created.watchlist) await api("DELETE", "/api/v1/watchlist", { outcomeId });

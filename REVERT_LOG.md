@@ -635,3 +635,48 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208000000_cash_mov
 ## Change log
 
 - **2026-12-08**: migration applied to the local database (1 user, 0 bets, 0 ledger rows, 60 events, 14,324 snapshots before and after; ledger check reconciles; test:real 89/89 with its rows cleaned up); committed with founder approval (not pushed).
+
+---
+
+# Revert log - prediction positions in the ledger (2026-12-08)
+
+## Restore point
+
+- Git tag `pre-position-ledger` = `232acb5`.
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-position-ledger-20261208.dump` (sha256 starts `01455615b3f7a41c`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261208010000_position_ledger` adds `predictionPositionId` (nullable, FK RESTRICT, indexed) and CHECK `ledger_entries_one_owner` |
+| Rules | `lib/ledger/entries.ts` (`reconcilePositions`, `expectedPositionBalance`, `entriesForExistingPosition`) |
+| Storage / tools | `lib/db/user-activity.ts`, `lib/mock/user-data.ts`, `lib/db/ledger.ts`, `scripts/ledger.ts` |
+| Tests | `lib/ledger/entries.test.ts`, `lib/db/ledger.integration.test.ts`, `lib/db/account.integration.test.ts` (position stake now counted), `scripts/regression-real.ts` (checks; cleanup deletes position ledger rows first) |
+
+## Rollback options
+
+### A. Code only
+
+`git revert --no-commit <commit>`, rebuild and restart. Positions stop writing entries; existing position rows stay, and the reverted code ignores them. **Caution:** the database still refuses to delete a position that has ledger rows, and reverted code (account deletion included) deletes position ledger rows anyway, since it deletes by user. After revert, if a position needs deleting by hand, delete its ledger rows first.
+
+### B. Also undo the schema
+
+After A. Position ledger rows are derived from positions, so `npm run ledger -- backfill --apply` can rebuild them after a re-apply:
+
+```sql
+DELETE FROM "ledger_entries" WHERE "predictionPositionId" IS NOT NULL;
+ALTER TABLE "ledger_entries" DROP CONSTRAINT "ledger_entries_one_owner";
+ALTER TABLE "ledger_entries" DROP CONSTRAINT "ledger_entries_predictionPositionId_fkey";
+DROP INDEX "ledger_entries_predictionPositionId_idx";
+ALTER TABLE "ledger_entries" DROP COLUMN "predictionPositionId";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208010000_position_ledger';
+```
+
+### C. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, so prefer A.
+
+## Change log
+
+- **2026-12-08**: migration applied to the local database (1 user, 0 bets, 0 positions, 0 ledger rows, 60 events, 14,324 snapshots before and after; check reconciles bets and positions; backfill dry run 0); test:real 91/91, cleanup left nothing behind; committed with founder approval (not pushed).

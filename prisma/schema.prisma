@@ -707,31 +707,36 @@ model BetSettlement {
 }
 
 model LedgerEntry {
-  id           String       @id @default(uuid())
-  userId       String
-  user         User         @relation(fields: [userId], references: [id])
+  id                   String              @id @default(uuid())
+  userId               String
+  user                 User                @relation(fields: [userId], references: [id])
   // Null for cash movements not tied to a bet (M12.04): deposits, withdrawals, fees.
-  betEntryId   String?
-  betEntry     BetEntry?    @relation(fields: [betEntryId], references: [id], onDelete: Restrict) // as before: a bet with ledger rows cannot be deleted out from under them
+  betEntryId           String?
+  betEntry             BetEntry?           @relation(fields: [betEntryId], references: [id], onDelete: Restrict) // as before: a bet with ledger rows cannot be deleted out from under them
+  // Prediction-market positions (Kalshi/Polymarket), the same entries as a bet. A row
+  // belongs to at most one bet or one position (CHECK in the migration); neither = cash movement.
+  predictionPositionId String?
+  predictionPosition   PredictionPosition? @relation(fields: [predictionPositionId], references: [id], onDelete: Restrict)
   // Bets: "stake" | "settlement" | "cash_out" | "correction".
   // Cash movements: "deposit" (+) | "withdrawal" (-) | "fee" (-); reversed by an entry of the same type and opposite sign.
-  type         String
-  amount       Decimal      @db.Decimal(12, 2)
+  type                 String
+  amount               Decimal             @db.Decimal(12, 2)
   // Cash movements only: which sportsbook account, if the user said; and the entry a reversal undoes.
-  sportsbookId String?
-  sportsbook   Sportsbook?  @relation(fields: [sportsbookId], references: [id])
-  reversesId   String?      @unique // an entry can be reversed once
-  reverses     LedgerEntry? @relation("LedgerReversal", fields: [reversesId], references: [id])
-  reversedBy   LedgerEntry? @relation("LedgerReversal")
-  units        Decimal?     @db.Decimal(8, 3)
-  effectiveAt  DateTime
+  sportsbookId         String?
+  sportsbook           Sportsbook?         @relation(fields: [sportsbookId], references: [id])
+  reversesId           String?             @unique // an entry can be reversed once
+  reverses             LedgerEntry?        @relation("LedgerReversal", fields: [reversesId], references: [id])
+  reversedBy           LedgerEntry?        @relation("LedgerReversal")
+  units                Decimal?            @db.Decimal(8, 3)
+  effectiveAt          DateTime
   // Insertion order (backlog #11): entries written together share effectiveAt, and a
   // ledger must read back in the order it was written (e.g. a correction before the new result).
-  seq          Int          @default(autoincrement())
+  seq                  Int                 @default(autoincrement())
 
   // Immutable: corrections are reversing entries, never in-place edits.
   @@index([userId, seq])
   @@index([betEntryId])
+  @@index([predictionPositionId])
   @@map("ledger_entries")
 }
 
@@ -951,6 +956,7 @@ model PredictionPosition {
   history          Json                     @default("[]") // [{ changedAt, field, from, to }]
   createdAt        DateTime                 @default(now())
   updatedAt        DateTime                 @updatedAt
+  ledgerEntries    LedgerEntry[]
 
   @@index([userId, placedAt])
   @@map("prediction_positions")
