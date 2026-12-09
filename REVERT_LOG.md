@@ -680,3 +680,49 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208010000_position
 ## Change log
 
 - **2026-12-08**: migration applied to the local database (1 user, 0 bets, 0 positions, 0 ledger rows, 60 events, 14,324 snapshots before and after; check reconciles bets and positions; backfill dry run 0); test:real 91/91, cleanup left nothing behind; committed with founder approval (not pushed).
+
+---
+
+# Revert log - CLV capture (2026-12-08)
+
+## Restore point
+
+- Git tag `pre-clv-capture` = `a148180`.
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-clv-capture-20261208.dump` (sha256 starts `b1ed728ce3f724c2`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261208020000_clv_capture` adds 5 nullable columns to `bet_entries` and marks existing closing prices `user` |
+| Rules / runner | new `lib/clv/capture.ts`, `lib/db/clv.ts`, `scripts/clv.ts` (`npm run clv`), `package.json` |
+| Wiring | `lib/user-activity.ts`, `lib/db/user-activity.ts`, `lib/mock/user-data.ts`, `lib/types.ts`, `app/api/v1/tracker/auto-settle/route.ts` |
+| UI | new `components/tracker/clv-cell.tsx`, `app/(app)/tracker/page.tsx` |
+| Tests | new `lib/clv/capture.test.ts`, `lib/db/clv.integration.test.ts`, `e2e/clv.spec.ts`; `lib/tracker/settlement.test.ts`; `scripts/regression-real.ts`; `.github/workflows/ci.yml` |
+
+## Rollback options
+
+### A. Code only
+
+`git revert --no-commit <commit>`, rebuild and restart. Captured closing prices stay in `closingDecimalOdds` and keep feeding Portfolio's CLV average. To stop that too, clear them:
+
+```sql
+UPDATE "bet_entries" SET "closingDecimalOdds" = NULL WHERE "closingSource" = 'captured';
+```
+
+### B. Also undo the schema
+
+After A (and the UPDATE above, if wanted):
+
+```sql
+ALTER TABLE "bet_entries" DROP COLUMN "closingSource", DROP COLUMN "closingSnapshotId", DROP COLUMN "closingObservedAt", DROP COLUMN "closingCheckedAt", DROP COLUMN "closingUnavailableReason";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208020000_clv_capture';
+```
+
+### C. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, so prefer A.
+
+## Change log
+
+- **2026-12-08**: migration applied to the local database (1 user, 0 bets, 60 events, 14,324 snapshots before and after; `npm run clv -- capture` checked 0 bets); test:real 93/93 (real game: stale 17-hour-old price refused, reason recorded); committed with founder approval (not pushed).

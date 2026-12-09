@@ -24,7 +24,8 @@
     "ingest:predictions": "tsx scripts/ingest-predictions.ts",
     "ingest:results": "tsx scripts/ingest-results.ts",
     "ingest:live": "tsx scripts/ingest-live.ts",
-    "ledger": "tsx scripts/ledger.ts"
+    "ledger": "tsx scripts/ledger.ts",
+    "clv": "tsx scripts/clv.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.39.7",

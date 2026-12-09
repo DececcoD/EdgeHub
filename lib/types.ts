@@ -145,6 +145,12 @@ export interface TrackedBet {
   currency: "USD";
   status: BetStatus;
   closingDecimalOdds: number | null; // null = unavailable, never assumed
+  /** Where the closing price came from (lib/clv/capture.ts): entered by the user, or captured from our snapshots. */
+  closingSource: "user" | "captured" | null;
+  /** Captured only: when the book showed that closing price. */
+  closingObservedAt: string | null;
+  /** Checked, but no fair closing price exists; shown instead of a CLV figure. */
+  closingUnavailableReason: string | null;
   /** Bettor's side and line (lib/tracker/bet-line.ts); null = not recorded. */
   side: "home" | "away" | "over" | "under" | null;
   line: number | null;

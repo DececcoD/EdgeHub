@@ -76,6 +76,12 @@ export const listLedgerEntries = async (userId: string) => (inPostgres() ? db.li
 export const addCashMovement = async (userId: string, draft: import("./ledger/entries").LedgerEntryDraft, sportsbookKey: import("./types").SportsbookKey | null) =>
   inPostgres() ? db.addCashMovement(userId, draft, sportsbookKey) : mem.addCashMovement(userId, draft, sportsbookKey);
 export const reverseCashMovement = async (userId: string, entryId: string) => (inPostgres() ? db.reverseCashMovement(userId, entryId) : mem.reverseCashMovement(userId, entryId));
+/**
+ * CLV capture (lib/clv/capture.ts) for one user's started bets. Real data only: it reads our own
+ * odds snapshots, and the mock store has none, so in mock mode nothing is captured (never invented).
+ */
+export const captureClosingLines = async (userId: string) =>
+  inPostgres() ? (await import("./db/clv")).captureClosingLines({ userId }) : { checked: 0, captured: 0, unavailable: 0 };
 export const countBets = async (userId: string) => (inPostgres() ? db.countBets(userId) : mem.listBets(userId).length);
 export const settleTrackedBet = async (
   userId: string,

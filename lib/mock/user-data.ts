@@ -101,6 +101,9 @@ export function createBet(input: CreateBetInput): TrackedBet {
     currency: "USD",
     status: "open",
     closingDecimalOdds: null,
+    closingSource: null,
+    closingObservedAt: null,
+    closingUnavailableReason: null,
     side: input.side ?? null,
     line: input.line ?? null,
     notes: input.notes,
@@ -173,7 +176,7 @@ export function settleTrackedBet(
   bet.status = status;
   bet.netProfit = settled.netProfit;
   bet.returnedAmount = settled.returnedAmount;
-  if (opts?.closingDecimalOdds) bet.closingDecimalOdds = opts.closingDecimalOdds;
+  if (opts?.closingDecimalOdds) Object.assign(bet, { closingDecimalOdds: opts.closingDecimalOdds, closingSource: "user", closingObservedAt: null, closingUnavailableReason: null }); // the user's entry wins
   bet.updatedAt = new Date().toISOString();
   return bet;
 }

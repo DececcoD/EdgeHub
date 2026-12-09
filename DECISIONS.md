@@ -554,3 +554,23 @@ Follows the cash-movements stage, so every money figure the app tracks now has l
 - **Unchanged:** position settlement figures, the Predictions page, limits and Portfolio. Bet reconciliation and cash totals ignore position rows.
 
 **Existing data:** no positions in the live database; backfill dry run 0.
+
+## Engineering decision: closing-line value (CLV) captured from our own snapshots (2026-12-08)
+
+Before this, a bet's closing price was only ever set by hand (when settling through the API), so Portfolio's CLV average was almost always "unavailable".
+
+**What it does** (`lib/clv/capture.ts`, pure; `lib/db/clv.ts` against Postgres)
+- **The closing price** is the last price the bettor's own sportsbook showed for the same side before the game started, read from `odds_snapshots`. It is recorded only when the comparison is fair:
+  - the bet is linked to the game by its exact event id (the same bar as auto-settlement's 1.0 confidence; a fuzzy name match isn't enough);
+  - the bet was placed before the start, so live bets are excluded;
+  - the last snapshot is **within 60 minutes of the start**;
+  - for a spread or total, the book closed at the bet's own line. If the line moved, the prices are for different bets.
+- Otherwise the bet is marked **unavailable, with the reason**: not linked, live bet, no line recorded, side unclear, no price, price too old, or line moved. It is never a guess or a zero.
+- **When:** each bet is checked once, 15 minutes after its start, on the user's next Tracker visit (in the existing auto-settle call; a capture error is logged and never blocks settlement) or by `npm run clv -- capture`. `--recheck` re-examines bets marked unavailable.
+- **The user's own entry always wins:** a closing price entered by the user is marked `closingSource = "user"` and never overwritten. Capture's write is conditional, so a concurrent user entry still wins. Existing closing prices were marked `user` by the migration.
+- **Provenance** on `bet_entries`: `closingSource`, `closingSnapshotId`, `closingObservedAt`, `closingCheckedAt`, `closingUnavailableReason`.
+- **Tracker:** a new CLV column shows the CLV percentage and where the closing price came from, or "Unavailable" with the reason, or "Checked after the game starts".
+
+**Why the 60-minute window:** the measurement that set this rule, on the live data: with ingestion stopped, the median last pre-start snapshot is **18 hours** before the start, and 2,266 snapshots were taken after games started (live prices). Without a freshness rule, a day-old price would be reported as the close. Until odds ingestion runs on a schedule (waiting on hosting, audit §7 #9), most real bets will honestly show "unavailable: too early".
+
+**Mock mode:** nothing is captured; the mock store has no snapshots, and a closing price is never invented. Mock bets show "Checked after the game starts" unless the user enters a closing price.

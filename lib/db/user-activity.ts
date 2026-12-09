@@ -71,6 +71,9 @@ function toTrackedBet(row: BetRow): TrackedBet {
     currency: "USD",
     status: row.status as BetStatus,
     closingDecimalOdds: row.closingDecimalOdds === null ? null : Number(row.closingDecimalOdds),
+    closingSource: (row.closingSource as TrackedBet["closingSource"]) ?? null,
+    closingObservedAt: row.closingObservedAt?.toISOString() ?? null,
+    closingUnavailableReason: row.closingUnavailableReason,
     side: (row.selectionSide as TrackedBet["side"]) ?? null,
     line: row.line === null ? null : Number(row.line),
     notes: decryptNote(row.notesEncrypted, noteWarning(`bet ${row.id}`)),
@@ -214,7 +217,8 @@ export async function settleTrackedBet(
     if (drafts.length) await tx.ledgerEntry.createMany({ data: drafts.map((d) => ({ userId: bet.userId, betEntryId: bet.id, ...ledgerData(d) })) });
     const row = await tx.betEntry.update({
       where: { id: bet.id },
-      data: { status, ...(opts?.closingDecimalOdds ? { closingDecimalOdds: opts.closingDecimalOdds } : {}) },
+      // a closing price entered by the user always wins over a captured one (lib/clv/capture.ts)
+      data: { status, ...(opts?.closingDecimalOdds ? { closingDecimalOdds: opts.closingDecimalOdds, closingSource: "user", closingSnapshotId: null, closingObservedAt: null, closingUnavailableReason: null } : {}) },
       include: betInclude
     });
     return toTrackedBet(row);

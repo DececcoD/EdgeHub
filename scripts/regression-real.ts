@@ -212,6 +212,36 @@ async function main() {
     check("cash: summary nets to zero; bet ledger unaffected", cashList.status === 200 && cashList.json.data.summary.deposited === 0 && (await prisma.ledgerEntry.count({ where: { betEntryId: id } })) === 4);
   });
 
+  await guard("CLV capture on a real started game", async () => {
+    // a real game that started 15+ minutes ago with a FanDuel moneyline price before the start
+    const quote = await prisma.oddsSnapshot.findFirst({
+      where: { sportsbook: { key: "fanduel" }, outcome: { market: { marketType: "moneyline", event: { canonicalStartAt: { lt: new Date(Date.now() - 20 * 60_000) } } } } },
+      orderBy: { observedAt: "asc" },
+      include: { outcome: { include: { market: { include: { event: true } } } } }
+    });
+    if (!quote) return check("CLV: a started game with prices exists", false, "none in the database");
+    const event = quote.outcome.market.event;
+    const r = await api("POST", "/api/v1/tracker", {
+      eventId: event.id, eventLabel: "CLV regression", leagueKey: "nba", marketType: "moneyline", selectionLabel: quote.outcome.label,
+      sportsbookKey: "fanduel", oddsAmerican: 120, stakeAmount: 1, placedAt: new Date(event.canonicalStartAt.getTime() - 24 * 3600_000).toISOString()
+    });
+    if (r.json?.data?.id) created.bets.push(r.json.data.id);
+    const visit = await api("POST", "/api/v1/tracker/auto-settle");
+    const row = await prisma.betEntry.findUnique({ where: { id: r.json?.data?.id ?? "" } });
+    // the expected answer, worked out independently from the snapshots
+    const last = await prisma.oddsSnapshot.findFirst({
+      where: { sportsbookId: quote.sportsbookId, outcomeId: quote.outcomeId, observedAt: { lte: event.canonicalStartAt } },
+      orderBy: { observedAt: "desc" }
+    });
+    const fresh = last !== null && event.canonicalStartAt.getTime() - last.observedAt.getTime() <= 60 * 60_000;
+    check("CLV: checked on a Tracker visit", r.status === 201 && visit.status === 200 && row?.closingCheckedAt != null, `${r.status} ${visit.status}`);
+    check(
+      fresh ? "CLV: closing price captured from the last pre-start snapshot" : "CLV: stale price not used; the reason is recorded",
+      fresh ? row?.closingSource === "captured" && row?.closingSnapshotId === last!.id : row?.closingDecimalOdds === null && /before the start/.test(row?.closingUnavailableReason ?? ""),
+      row?.closingUnavailableReason ?? `captured ${row?.closingDecimalOdds}`
+    );
+  });
+
   await guard("prediction position round trip", async () => {
     const r = await api("POST", "/api/v1/predictions/positions", {
       provider: "kalshi", providerMarketId: "REGRESSION-1", marketTitle: "Regression market", outcomeLabel: "Yes", entryPrice: 0.5, stakeAmount: 10

@@ -643,38 +643,46 @@ enum BetStatus {
 }
 
 model BetEntry {
-  id                 String          @id @default(uuid())
-  userId             String
-  user               User            @relation(fields: [userId], references: [id])
-  eventId            String
-  sportsbookId       String
-  sportsbook         Sportsbook      @relation(fields: [sportsbookId], references: [id])
-  marketType         MarketType
+  id                       String          @id @default(uuid())
+  userId                   String
+  user                     User            @relation(fields: [userId], references: [id])
+  eventId                  String
+  sportsbookId             String
+  sportsbook               Sportsbook      @relation(fields: [sportsbookId], references: [id])
+  marketType               MarketType
   // Denormalised display fields: a tracked bet must read back exactly as
   // entered even if the event/market rows change or never existed (CSV import).
-  eventLabel         String          @default("")
-  leagueKey          String          @default("")
-  selectionLabel     String          @default("")
-  oddsAmerican       Int             @default(0) // as entered; oddsDecimal is derived from it
-  placedAt           DateTime
-  oddsDecimal        Decimal         @db.Decimal(10, 4)
-  stakeAmount        Decimal         @db.Decimal(12, 2)
-  stakeUnits         Decimal?        @db.Decimal(8, 3)
-  currency           String          @default("USD")
-  status             BetStatus       @default(open)
-  source             String          @default("manual") // "manual" | "csv_import"
-  notesEncrypted     String?
-  closingDecimalOdds Decimal?        @db.Decimal(10, 4) // for CLV; null means "unavailable", never assumed
+  eventLabel               String          @default("")
+  leagueKey                String          @default("")
+  selectionLabel           String          @default("")
+  oddsAmerican             Int             @default(0) // as entered; oddsDecimal is derived from it
+  placedAt                 DateTime
+  oddsDecimal              Decimal         @db.Decimal(10, 4)
+  stakeAmount              Decimal         @db.Decimal(12, 2)
+  stakeUnits               Decimal?        @db.Decimal(8, 3)
+  currency                 String          @default("USD")
+  status                   BetStatus       @default(open)
+  source                   String          @default("manual") // "manual" | "csv_import"
+  notesEncrypted           String?
+  closingDecimalOdds       Decimal?        @db.Decimal(10, 4) // for CLV; null means "unavailable", never assumed
+  // Where closingDecimalOdds came from (CLV capture, 2026-12-08): "user" = entered by the user,
+  // never overwritten; "captured" = our last snapshot at the bet's book before the start
+  // (lib/clv/capture.ts). Null with closingUnavailableReason set = checked, no fair closing price.
+  closingSource            String?
+  closingSnapshotId        String?
+  closingObservedAt        DateTime?
+  closingCheckedAt         DateTime?
+  closingUnavailableReason String?
   // The line the bet was placed at, from the bettor's side (lib/tracker/bet-line.ts):
   // spread "home"|"away" with that side's line (+3.5), total "over"|"under" with the
   // total. Null = not recorded; such a spread/total bet is settled by hand.
-  selectionSide      String?
-  line               Decimal?        @db.Decimal(6, 2)
-  legs               BetLeg[]
-  settlements        BetSettlement[]
-  ledgerEntries      LedgerEntry[]
-  createdAt          DateTime        @default(now())
-  updatedAt          DateTime        @updatedAt
+  selectionSide            String?
+  line                     Decimal?        @db.Decimal(6, 2)
+  legs                     BetLeg[]
+  settlements              BetSettlement[]
+  ledgerEntries            LedgerEntry[]
+  createdAt                DateTime        @default(now())
+  updatedAt                DateTime        @updatedAt
 
   @@index([userId, placedAt])
   @@map("bet_entries")

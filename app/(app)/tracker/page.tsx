@@ -7,6 +7,7 @@ import { CreateBetForm } from "@/components/tracker/create-bet-form";
 import { SettleControls } from "@/components/tracker/settle-controls";
 import { ImportExportControls } from "@/components/tracker/import-export";
 import { AutoSettlePanel } from "@/components/tracker/auto-settle-panel";
+import { ClvCell } from "@/components/tracker/clv-cell";
 import { getLimitStatus } from "@/lib/rg/service";
 import { LimitBanner } from "@/components/rg/limit-banner";
 
@@ -60,6 +61,7 @@ export default async function TrackerPage() {
                   <th className="px-4 py-2">Stake</th>
                   <th className="px-4 py-2">Status</th>
                   <th className="px-4 py-2">Net</th>
+                  <th className="px-4 py-2">CLV</th>
                   <th className="px-4 py-2">Settle</th>
                 </tr>
               </thead>
@@ -77,6 +79,9 @@ export default async function TrackerPage() {
                     <td className={`px-4 py-2 font-medium capitalize ${STATUS_TONE[bet.status]}`}>{bet.status.replace(/_/g, " ")}</td>
                     <td className={`px-4 py-2 font-mono tabular ${bet.netProfit >= 0 ? "text-signal-text" : "text-risk-text"}`}>
                       {formatSignedCurrency(bet.netProfit)}
+                    </td>
+                    <td className="px-4 py-2">
+                      <ClvCell bet={bet} />
                     </td>
                     <td className="px-4 py-2">
                       <SettleControls betId={bet.id} currentStatus={bet.status} />

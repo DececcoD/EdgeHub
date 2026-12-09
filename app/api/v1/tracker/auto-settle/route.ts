@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { getSessionOrDemo } from "@/lib/auth/session";
 import { requireEligibility } from "@/lib/compliance/consent";
-import { activityUserId } from "@/lib/user-activity";
+import { activityUserId, captureClosingLines } from "@/lib/user-activity";
+import { captureException } from "@/lib/observability";
 import { checkLimitsAfter } from "@/lib/rg/service";
 import { runAutoSettlement } from "@/lib/tracker/auto-settle";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
@@ -22,6 +23,8 @@ export async function POST(request: Request) {
   const ineligible = await requireEligibility(session);
   if (ineligible) return ineligible;
   const userId = await activityUserId(session);
+  // CLV capture for bets whose game has started; it must never stop settlement from running
+  await captureClosingLines(userId).catch((e) => captureException(e, { route: "tracker/auto-settle", step: "clv_capture" }));
   const result = await runAutoSettlement(userId);
   // RG stage C: warn, never block. Only when something actually settled - the tracker page calls this on
   // every visit, and checking each time would record the same reached limit again on each page view.
