@@ -715,8 +715,13 @@ model LedgerEntry {
   amount      Decimal  @db.Decimal(12, 2)
   units       Decimal? @db.Decimal(8, 3)
   effectiveAt DateTime
+  // Insertion order (backlog #11): entries written together share effectiveAt, and a
+  // ledger must read back in the order it was written (e.g. a correction before the new result).
+  seq         Int      @default(autoincrement())
 
   // Immutable: corrections are reversing entries, never in-place edits.
+  @@index([userId, seq])
+  @@index([betEntryId])
   @@map("ledger_entries")
 }
 

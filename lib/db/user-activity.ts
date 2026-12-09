@@ -28,6 +28,7 @@ import type {
   TrackedBet
 } from "../types";
 import type { CreateBetInput, CreatePredictionPositionInput, HistoryNote } from "../mock/user-data";
+import { settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft, type LedgerEntryType } from "../ledger/entries";
 
 const DEFAULT_WATCHLIST = "My watchlist";
 const ALERT_EVENTS_SHOWN = 50; // the list shows recent history; the table keeps everything
@@ -108,11 +109,21 @@ export async function createBet(input: CreateBetInput): Promise<TrackedBet> {
       selectionSide: input.side ?? null,
       line: input.line ?? null,
       notesEncrypted: encryptNote(input.notes),
-      source: input.source ?? "manual"
+      source: input.source ?? "manual",
+      // backlog #11: the stake leaves the bankroll when the bet is logged
+      ledgerEntries: { create: [{ userId: input.userId, ...ledgerData(stakeEntry(input.stakeAmount, input.placedAt)) }] }
     },
     include: betInclude
   });
   return toTrackedBet(row);
+}
+
+const ledgerData = (d: LedgerEntryDraft) => ({ type: d.type, amount: money(d.amount), effectiveAt: new Date(d.effectiveAt) });
+
+/** The user's bet ledger, oldest first (backlog #11). */
+export async function listLedgerEntries(userId: string): Promise<LedgerEntry[]> {
+  const rows = await prisma.ledgerEntry.findMany({ where: { userId }, orderBy: { seq: "asc" } }); // written order: a correction always reads before the result that replaced it
+  return rows.map((r) => ({ id: r.id, userId: r.userId, betEntryId: r.betEntryId, type: r.type as LedgerEntryType, amount: Number(r.amount), effectiveAt: r.effectiveAt.toISOString() }));
 }
 
 export async function listBets(userId: string): Promise<TrackedBet[]> {
@@ -151,6 +162,10 @@ export async function settleTrackedBet(
         previousValues: { status: bet.status, ...(opts?.historyNote ? { note: { ...opts.historyNote } } : {}) } as Prisma.InputJsonObject
       }
     });
+    // backlog #11: reverse any earlier credit, then book this result
+    const existing = await tx.ledgerEntry.findMany({ where: { betEntryId: bet.id }, select: { type: true, amount: true } });
+    const drafts = settlementEntries(existing.map((e) => ({ type: e.type as LedgerEntryType, amount: Number(e.amount) })), status, settled.returnedAmount, new Date().toISOString());
+    if (drafts.length) await tx.ledgerEntry.createMany({ data: drafts.map((d) => ({ userId: bet.userId, betEntryId: bet.id, ...ledgerData(d) })) });
     const row = await tx.betEntry.update({
       where: { id: bet.id },
       data: { status, ...(opts?.closingDecimalOdds ? { closingDecimalOdds: opts.closingDecimalOdds } : {}) },

@@ -45,10 +45,10 @@ describe.skipIf(!enabled)("Postgres account export and deletion (integration)", 
     const s = { userId: u.userId, email: u.email, plan: u.plan, role: u.role, preferences: u.preferences };
     const id = await activity.activityUserId(s);
     await consent.recordConsent(s, { jurisdiction: "NJ", source: "signup" });
-    const bet = await activity.createBet({ userId: id, eventId: "e1", eventLabel: "A @ B", leagueKey: "nba", marketType: "moneyline", selectionLabel: "B", sportsbookKey: "fanduel", placedAt: "2026-12-01T00:00:00.000Z", oddsAmerican: -110, stakeAmount: 10, notes: "secret note" });
+    const bet = await activity.createBet({ userId: id, eventId: "e1", eventLabel: "A @ B", leagueKey: "nba", marketType: "moneyline", selectionLabel: "B", sportsbookKey: "fanduel", placedAt: new Date().toISOString(), oddsAmerican: -110, stakeAmount: 10, notes: "secret note" }); // now: the stage C weekly limit below must see it
     await activity.settleTrackedBet(id, bet.id, "won");
     await prisma.betLeg.create({ data: { betEntryId: bet.id, outcomeId: "o1", label: "leg" } });
-    await prisma.ledgerEntry.create({ data: { userId: id, betEntryId: bet.id, type: "stake", amount: 10, effectiveAt: new Date() } });
+    // ledger: the bet above already wrote its stake and its win (backlog #11)
     await activity.createPredictionPosition({ userId: id, provider: "kalshi", providerMarketId: "KX", marketTitle: "Q?", outcomeLabel: "Yes", entryPrice: 0.5, stakeAmount: 5, placedAt: "2026-12-01T00:00:00.000Z" });
     const alert = await activity.createAlert({ userId: id, subjectLabel: "x", subjectType: "outcome", subjectId: "o1", conditionType: "edge_threshold", threshold: 1, channel: "in_app", quietHoursStart: "23:00", quietHoursEnd: "07:00", cooldownSeconds: 60 });
     await activity.recordAlertEvent(id, { alertId: alert.id, subjectLabel: "x", conditionType: "edge_threshold", message: "m", triggeredAt: new Date().toISOString() });
@@ -93,7 +93,7 @@ describe.skipIf(!enabled)("Postgres account export and deletion (integration)", 
     const result = await account.deleteAccount(s, s.email);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.deleted).toMatchObject({ User: 1, BetEntry: 1, BetSettlement: 1, BetLeg: 1, LedgerEntry: 1, PredictionPosition: 1, Alert: 1, AlertEvent: 1, WatchlistItem: 1, Watchlist: 1, SavedView: 1, Bankroll: 1, AiUsageDay: 1, AnalysisRequest: 1, AnalysisEvidence: 1, AnalysisOutput: 1, ConsentEvent: 3, UserProfile: 1, Subscription: 1, Entitlement: 1, AuditLogDetached: 1, RgLimit: 1, RgLimitEvent: 1, RgBreak: 1 });
+    expect(result.deleted).toMatchObject({ User: 1, BetEntry: 1, BetSettlement: 1, BetLeg: 1, LedgerEntry: 2, PredictionPosition: 1, Alert: 1, AlertEvent: 1, WatchlistItem: 1, Watchlist: 1, SavedView: 1, Bankroll: 1, AiUsageDay: 1, AnalysisRequest: 1, AnalysisEvidence: 1, AnalysisOutput: 1, ConsentEvent: 3, UserProfile: 1, Subscription: 1, Entitlement: 1, AuditLogDetached: 1, RgLimit: 1, RgLimitEvent: 1, RgBreak: 1 });
 
     expect(await prisma.user.findUnique({ where: { id } })).toBeNull();
     for (const t of ["betEntry", "predictionPosition", "alert", "alertEvent", "watchlist", "savedView", "bankroll", "aiUsageDay", "consentEvent", "analysisRequest", "ledgerEntry", "subscription", "userProfile", "entitlement"] as const) {

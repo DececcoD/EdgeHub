@@ -61,7 +61,7 @@ export async function exportUserData(userId: string) {
       listBets(userId),
       prisma.betLeg.findMany({ where: ofMyBets }),
       prisma.betSettlement.findMany({ where: ofMyBets, orderBy: { settledAt: "asc" } }),
-      prisma.ledgerEntry.findMany({ where, orderBy: { effectiveAt: "asc" } }),
+      prisma.ledgerEntry.findMany({ where, orderBy: { seq: "asc" } }),
       listPredictionPositions(userId),
       listAlerts(userId),
       prisma.alertEvent.findMany({ where, orderBy: { triggeredAt: "asc" } }),

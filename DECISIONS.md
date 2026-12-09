@@ -503,3 +503,25 @@ Backlog #2 leftover (audit M12.01 gap). Until now, spread and total bets were ne
 **Found while verifying, not changed here:** in real data mode, games become final only through `npm run ingest:results` (Odds API scores), part of the ingest loop that is currently stopped. All 60 games in the local database are still "scheduled", so no bet of any kind, moneyline included, can auto-settle in real mode until results ingestion is scheduled (audit §7 #9, waiting on hosting). ESPN's final scores are deliberately not used for settlement (2026-12-05 decision: cross-check only).
 
 **Process note:** regenerating the Prisma client needed the app and the ESPN watcher stopped again; both were restarted on the new build.
+
+## Engineering decision: the bet ledger is written and reconciles (backlog #11, 2026-12-07)
+
+Audit M12.04 groundwork (`ledger_entries` existed but nothing wrote to it) and the M12 acceptance criterion "settlement and financial calculations reconcile".
+
+**What it does**
+- **Entries,** immutable, in both data modes (`lib/ledger/entries.ts`, shared by the Postgres and memory stores):
+  - `stake`: −stake when a bet is logged, effective at the time it was placed;
+  - `settlement`: what came back for won, lost (0), push or void;
+  - `cash_out`: cash received for a partial or full cash-out;
+  - `correction`: when a result changes (a user correcting it, or re-opening the bet), the earlier credit is reversed by a new entry before the new result is booked. Nothing is edited in place.
+- **Written in the same transaction** as the bet or settlement row, so the bet and its ledger can't disagree after a crash.
+- **Invariant,** for every bet in every state: the entries add up to net profit minus the stake still at risk (open: −stake; partial cash-out: what came back minus the full stake). `reconcile()` lists any bet that breaks it, including a bet with no entries.
+- **`npm run ledger -- check`** reports bets that don't reconcile (exit 1 if any). **`npm run ledger -- backfill`** is a dry run for bets logged before the ledger existed; `--apply` writes them, only for bets with no entries, and is safe to run twice.
+- **Order:** a new `seq` column (auto-increment) keeps entries in the order they were written. A correction and the result that replaces it share a timestamp, and random IDs don't sort. Found by the integration test.
+- **Export and deletion:** already included the table; now ordered by `seq`. The memory store's export and deletion include it too.
+
+**Existing data:** the live database has no tracked bets, so the backfill had nothing to do (dry run: 0). The table was empty before.
+
+**Not done (next):** deposits, withdrawals and fees (M12.04). They need entries that aren't tied to a bet; `betEntryId` is required today, so that is a schema decision for its own stage. Prediction-market positions don't write ledger entries yet; their table is separate, and so is that decision. Nothing reads the ledger in the UI yet: Portfolio figures still come from the bets, and the ledger is the cross-check.
+
+**Fixed while verifying:** a time bomb in the stage C test addition to `lib/db/account.integration.test.ts`. Its bet was dated 2026-12-01, so after 2026-12-08 00:00 UTC it fell outside the 7-day limit window and no limit event was recorded. It is now dated when the test runs.

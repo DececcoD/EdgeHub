@@ -193,6 +193,12 @@ async function main() {
     check("bet settles with correct profit", settled.status === 200 && Math.abs(settled.json.data.netProfit - 9.09) < 0.01, `${settled.json?.data?.netProfit}`);
     const settlements = await prisma.betSettlement.count({ where: { betEntryId: id } });
     check("settlement kept as an audit row", settlements === 1, `${settlements}`);
+    // backlog #11: the stake and the win are in the ledger, and it adds up to the bet's profit
+    const ledgerRows = await prisma.ledgerEntry.findMany({ where: { betEntryId: id }, orderBy: { seq: "asc" } });
+    check("ledger: stake then win, summing to the profit", ledgerRows.map((e) => e.type).join(",") === "stake,settlement" && Math.abs(ledgerRows.reduce((t, e) => t + Number(e.amount), 0) - 9.09) < 0.01, ledgerRows.map((e) => `${e.type} ${e.amount}`).join("; "));
+    const corrected = await api("PATCH", `/api/v1/tracker/${id}`, { status: "lost" });
+    const afterCorrection = await prisma.ledgerEntry.findMany({ where: { betEntryId: id }, orderBy: { seq: "asc" } });
+    check("ledger: a corrected result is reversed, not edited", corrected.status === 200 && afterCorrection.map((e) => e.type).join(",") === "stake,settlement,correction,settlement" && Math.abs(afterCorrection.reduce((t, e) => t + Number(e.amount), 0) + 10) < 0.01);
   });
 
   await guard("prediction position round trip", async () => {
@@ -318,6 +324,7 @@ async function main() {
 async function cleanup() {
   for (const id of created.bets) {
     await prisma.betSettlement.deleteMany({ where: { betEntryId: id } });
+    await prisma.ledgerEntry.deleteMany({ where: { betEntryId: id } }); // backlog #11: the bet's own ledger rows, written by this run
     await prisma.betEntry.deleteMany({ where: { id } });
   }
   if (created.positions.length) await prisma.predictionPosition.deleteMany({ where: { id: { in: created.positions } } });

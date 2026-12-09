@@ -70,6 +70,8 @@ export async function getUserContact(userId: string): Promise<{ email: string; t
 
 export const createBet = async (input: mem.CreateBetInput) => (inPostgres() ? db.createBet(input) : mem.createBet(input));
 export const listBets = async (userId: string) => (inPostgres() ? db.listBets(userId) : mem.listBets(userId));
+/** Bet ledger, oldest first (backlog #11). */
+export const listLedgerEntries = async (userId: string) => (inPostgres() ? db.listLedgerEntries(userId) : mem.listLedgerEntries(userId));
 export const countBets = async (userId: string) => (inPostgres() ? db.countBets(userId) : mem.listBets(userId).length);
 export const settleTrackedBet = async (
   userId: string,

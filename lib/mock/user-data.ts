@@ -8,6 +8,7 @@
 import { americanToDecimal, decimalToAmerican } from "../calc/odds";
 import { DEFAULT_MAX_BANKROLL_FRACTION } from "../calc/kelly";
 import { settleBet, type BetStatus } from "../calc/settlement";
+import { settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft } from "../ledger/entries";
 import { settlePredictionPosition } from "../calc/prediction-settlement";
 import type {
   AlertDef,
@@ -112,11 +113,24 @@ export function createBet(input: CreateBetInput): TrackedBet {
   const list = betsByUser.get(input.userId) ?? [];
   list.unshift(bet);
   betsByUser.set(input.userId, list);
+  addLedger(input.userId, bet.id, [stakeEntry(input.stakeAmount, input.placedAt)]); // backlog #11
   return bet;
 }
 
 export function listBets(userId: string): TrackedBet[] {
   return betsByUser.get(userId) ?? [];
+}
+
+// Bet ledger (backlog #11) - same entries as Postgres, see lib/ledger/entries.ts.
+const ledgerByUser = new Map<string, LedgerEntry[]>();
+let ledgerSeq = 1;
+function addLedger(userId: string, betEntryId: string, drafts: LedgerEntryDraft[]): void {
+  const list = ledgerByUser.get(userId) ?? [];
+  for (const d of drafts) list.push({ ...d, id: `ledger_${(ledgerSeq++).toString(36)}`, userId, betEntryId });
+  ledgerByUser.set(userId, list);
+}
+export function listLedgerEntries(userId: string): LedgerEntry[] {
+  return [...(ledgerByUser.get(userId) ?? [])];
 }
 
 export function settleTrackedBet(
@@ -139,6 +153,7 @@ export function settleTrackedBet(
   });
 
   const changedAt = new Date().toISOString();
+  addLedger(userId, bet.id, settlementEntries(listLedgerEntries(userId).filter((e) => e.betEntryId === bet.id), status, settled.returnedAmount, changedAt)); // backlog #11
   bet.history.push({ changedAt, field: "status", from: previousStatus, to: status });
   if (opts?.historyNote) bet.history.push({ changedAt, ...opts.historyNote });
   bet.status = status;
@@ -468,6 +483,7 @@ export { decimalToAmerican };
 export function exportUserData(userId: string) {
   return {
     trackedBets: listBets(userId),
+    ledgerEntries: listLedgerEntries(userId),
     predictionPositions: listPredictionPositions(userId),
     alerts: listAlerts(userId),
     alertHistory: listAlertEvents(userId),
@@ -481,12 +497,13 @@ export function exportUserData(userId: string) {
 export function deleteUserData(userId: string): Record<string, number> {
   const counts = {
     trackedBets: betsByUser.get(userId)?.length ?? 0,
+    ledgerEntries: ledgerByUser.get(userId)?.length ?? 0,
     predictionPositions: predictionPositionsByUser.get(userId)?.length ?? 0,
     alerts: alertsByUser.get(userId)?.length ?? 0,
     alertHistory: alertEventsByUser.get(userId)?.length ?? 0,
     watchlist: watchlistByUser.get(userId)?.length ?? 0,
     bankroll: bankrollByUser.has(userId) ? 1 : 0
   };
-  for (const m of [betsByUser, predictionPositionsByUser, alertsByUser, alertEventsByUser, watchlistByUser, bankrollByUser, aiUsageByUser]) m.delete(userId);
+  for (const m of [betsByUser, ledgerByUser, predictionPositionsByUser, alertsByUser, alertEventsByUser, watchlistByUser, bankrollByUser, aiUsageByUser]) m.delete(userId);
   return counts;
 }

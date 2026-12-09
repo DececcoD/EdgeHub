@@ -542,3 +542,49 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207030000_bet_line
 ## Change log
 
 - **2026-12-07**: migration applied to the local database (0 bets, 60 events, 14,324 snapshots before and after); committed with founder approval (not pushed).
+
+---
+
+# Revert log - bet ledger entries (backlog #11, 2026-12-07)
+
+## Restore point
+
+- Git tag `pre-ledger` = `0ac1b28` (the commit before this change).
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-ledger-20261207.dump` (sha256 starts `03c04fef8e260414`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261207040000_ledger_order` adds `seq` (serial) and two indexes to `ledger_entries`, which held no rows |
+| Rules | new `lib/ledger/entries.ts` |
+| Storage | `lib/db/user-activity.ts`, `lib/mock/user-data.ts`, `lib/user-activity.ts`, `lib/db/account.ts`; new `lib/db/ledger.ts` (backfill, reconciliation) |
+| Tool | new `scripts/ledger.ts`, `npm run ledger` in `package.json` |
+| Tests | new `lib/ledger/entries.test.ts`, `lib/db/ledger.integration.test.ts`; `lib/db/account.integration.test.ts`; `scripts/regression-real.ts` (checks, and cleanup now removes the test bet's ledger rows); `.github/workflows/ci.yml` |
+| Docs | `DECISIONS.md`, this file |
+
+## Rollback options
+
+### A. Code only
+
+`git revert --no-commit <commit>`, rebuild and restart. Bets stop writing ledger entries; existing entries stay and are ignored. Note that bets created afterwards won't have entries, so on re-applying, run `npm run ledger -- backfill --apply` and then `npm run ledger -- check`.
+
+### B. Also remove the entries and the column
+
+After A. Ledger rows are derived from bets and their settlements, so they can be rebuilt with the backfill later, but the reversal history (which corrections happened, and when) can't be:
+
+```sql
+DELETE FROM "ledger_entries";
+DROP INDEX "ledger_entries_userId_seq_idx";
+DROP INDEX "ledger_entries_betEntryId_idx";
+ALTER TABLE "ledger_entries" DROP COLUMN "seq";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207040000_ledger_order';
+```
+
+### C. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, so prefer A.
+
+## Change log
+
+- **2026-12-07**: migration applied to the local database (0 bets, 0 ledger rows, 60 events, 14,324 snapshots before and after; `npm run ledger -- check` reconciles; backfill dry run 0; test:real 86/86, database unchanged); committed with founder approval (not pushed).
