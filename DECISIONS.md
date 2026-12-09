@@ -605,3 +605,24 @@ Unblocks real-mode auto-settlement (games only become final through results inge
 **Known limits:**
 - `x-requests-last` reports the last request only. If the HTTP client retried within one run, earlier attempts aren't counted, so the recorded spend can be low. The budget re-reads the provider's `x-requests-remaining` after every successful call, which corrects it.
 - Settlement isn't triggered by the scheduler; it runs on the next Tracker visit, unchanged.
+
+## Engineering decision: the scheduler settles bets on finished games; settlement is locked per bet (2026-12-08)
+
+Follows scheduled ingestion: results arrived on a schedule, but bets settled only when the user next opened the Tracker.
+
+**What it does**
+- **Every tick** (`lib/ingest/scheduler.ts` `settleFinishedGames`), at no credit cost, the scheduler finds open tracked bets on games that are final (started within the last 7 days). It settles them for each user with the same code as a Tracker visit (`runAutoSettlement`):
+  - only an exact event match settles itself;
+  - everything else stays for the user's review;
+  - the same responsible-gambling check runs afterwards (`checkLimitsAfter(..., "auto_settled")`, RG stage C).
+- Running every tick, rather than only after a results pull, also settles games that became final while the scheduler was stopped.
+- **Real mode only:** if `USE_MOCK_DATA` isn't `"false"`, the step is skipped with a reason. Auto-settlement goes through `lib/user-activity.ts`, which would otherwise use the in-memory store.
+
+**Bug fixed (found while designing this):** `settleTrackedBet` didn't lock the bet. Until now only one process ever settled bets; with the scheduler, a Tracker visit and a tick can settle the same bet at the same moment. Both would read it open, and its ledger, and settle it twice, crediting the ledger twice.
+- The settlement transaction now takes a row lock (`SELECT ... FOR UPDATE`) first. Prediction positions do the same.
+- Automatic settlement passes `onlyIfStatus: "open"`, so whichever process comes second does nothing.
+- An integration test runs the race five times and requires exactly one settlement each time. With the lock removed, it fails (two settlements), so it does test the race.
+
+**Test fixture fixed:** the CLV integration test created a game without its two teams, which no real game has (ingestion creates them together, and all 60 live games have both). Market views can't be built for such a game, so the shared scratch database broke settlement in the scheduler test. The fixture now has both teams.
+
+**Unchanged:** a user on a break (RG stage D) still has bets settled. A result is a fact about a bet already placed, not new gambling activity. The Tracker visit still settles too, as before.

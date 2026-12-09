@@ -34,7 +34,11 @@ describe.skipIf(!enabled)("CLV capture (integration)", () => {
     const provider = await prisma.provider.findFirstOrThrow();
     const book = async (key: string) => (await prisma.sportsbook.findUniqueOrThrow({ where: { key } })).id;
     const [fanduel, draftkings] = [await book("fanduel"), await book("draftkings")];
-    const event = await prisma.event.create({ data: { leagueId: league.id, canonicalStartAt: START } });
+    // with both teams, as ingestion always creates a game (lib/ingest/identity.ts); market views need them
+    const [home, away] = await prisma.team.findMany({ where: { leagueId: league.id }, take: 2, orderBy: { name: "desc" } });
+    const event = await prisma.event.create({
+      data: { leagueId: league.id, canonicalStartAt: START, participants: { create: [{ teamId: home!.id, side: "home" }, { teamId: away!.id, side: "away" }] } }
+    });
     eventId = event.id;
     const market = async (marketType: "moneyline" | "spread", lineKey: string, outcomes: [string, string][]) => {
       const m = await prisma.market.create({ data: { eventId, marketType, lineKey } });

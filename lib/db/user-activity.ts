@@ -188,11 +188,23 @@ export async function settleTrackedBet(
   userId: string,
   betId: string,
   status: BetStatus,
-  opts?: { cashOutAmount?: number; cashOutStakePortion?: number; closingDecimalOdds?: number; historyNote?: HistoryNote; settledBy?: "system" | "user_confirmed" }
+  opts?: {
+    cashOutAmount?: number;
+    cashOutStakePortion?: number;
+    closingDecimalOdds?: number;
+    historyNote?: HistoryNote;
+    settledBy?: "system" | "user_confirmed";
+    /** Settle only if the bet is still in this status (automatic settlement passes "open"); otherwise returns null. */
+    onlyIfStatus?: BetStatus;
+  }
 ): Promise<TrackedBet | null> {
   return prisma.$transaction(async (tx) => {
+    // Lock the bet row first: the scheduler and a Tracker visit can both settle the same bet,
+    // and without the lock both would read it open (and its ledger) and settle it twice.
+    await tx.$queryRaw`SELECT id FROM bet_entries WHERE id = ${betId} AND "userId" = ${userId} FOR UPDATE`;
     const bet = await tx.betEntry.findFirst({ where: { id: betId, userId } });
     if (!bet) return null;
+    if (opts?.onlyIfStatus && bet.status !== opts.onlyIfStatus) return null; // settled by someone else first
     const decimalOdds = bet.oddsAmerican !== 0 ? americanToDecimal(bet.oddsAmerican) : Number(bet.oddsDecimal);
     const settled = settleBet({
       stakeAmount: Number(bet.stakeAmount),
@@ -288,6 +300,7 @@ export async function settleTrackedPredictionPosition(
   opts?: { closingPrice?: number }
 ): Promise<PredictionPosition | null> {
   return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM prediction_positions WHERE id = ${positionId} AND "userId" = ${userId} FOR UPDATE`; // same reason as bets: its ledger must not be written twice
     const row = await tx.predictionPosition.findFirst({ where: { id: positionId, userId } });
     if (!row) return null;
     const settled = settlePredictionPosition({ stakeAmount: Number(row.stakeAmount), entryPrice: Number(row.entryPrice), status });

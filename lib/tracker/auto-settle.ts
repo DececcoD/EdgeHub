@@ -41,6 +41,7 @@ export async function runAutoSettlement(userId: string): Promise<AutoSettleResul
       // returned object afterwards, which only ever worked because that object was the in-memory row).
       const updated = await settleTrackedBet(userId, bet.id, suggestion.suggestedStatus, {
         settledBy: "system",
+        onlyIfStatus: "open", // another process (the scheduler, another tab) may have settled it a moment ago
         historyNote: {
           field: "settlement_source",
           from: "manual",

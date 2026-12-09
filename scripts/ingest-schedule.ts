@@ -28,7 +28,7 @@ function report(r: TickResult) {
   if (dryRun) {
     console.log(`${head}. Would run: ${r.plan.actions.length ? r.plan.actions.map((a) => `${a.kind} ${a.league} (${a.cost}, ${a.reason})`).join("; ") : "nothing due"}.`);
   } else {
-    console.log(`${head}. Ran: ${r.ran.length ? r.ran.map((x) => `${x.kind} ${x.league} ${x.ok ? "ok" : "FAILED"} (${x.detail})`).join("; ") : "nothing due"}.${r.clv?.checked ? ` CLV: ${r.clv.captured} captured, ${r.clv.unavailable} unavailable.` : ""}`);
+    console.log(`${head}. Ran: ${r.ran.length ? r.ran.map((x) => `${x.kind} ${x.league} ${x.ok ? "ok" : "FAILED"} (${x.detail})`).join("; ") : "nothing due"}.${r.settlement?.settled ? ` Settled ${r.settlement.settled} bet(s).` : ""}${r.settlement?.pendingReview ? ` ${r.settlement.pendingReview} need the user's review.` : ""}${r.settlement?.skipped ? ` Settlement skipped: ${r.settlement.skipped}.` : ""}${r.clv?.checked ? ` CLV: ${r.clv.captured} captured, ${r.clv.unavailable} unavailable.` : ""}`);
   }
   for (const s of r.plan.skipped) console.log(`  waiting: ${s.kind} ${s.league} (${s.reason}): ${s.why}`);
 }

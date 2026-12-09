@@ -2,7 +2,8 @@
  * Runs one scheduled-ingestion tick against the real database: gathers what
  * lib/ingest/schedule.ts's planner needs, carries out the plan with the
  * existing odds and results pipelines, then does the follow-up work that
- * costs no credits (derived snapshots, the realtime tick, CLV capture).
+ * costs no credits (derived snapshots, the realtime tick, settling bets on
+ * finished games, CLV capture).
  * `npm run ingest:schedule` calls this every TICK_MINUTES.
  */
 import type { PrismaClient } from "@prisma/client";
@@ -11,6 +12,8 @@ import { ingestResultsForLeague } from "./results-pipeline";
 import { persistDerivedSnapshots } from "./recompute";
 import { LEAGUES, ODDS_COST, SCORES_COST, planTick, type BudgetConfig, type Plan, type ScheduledEvent } from "./schedule";
 import { captureClosingLines } from "../db/clv";
+import { runAutoSettlement } from "../tracker/auto-settle";
+import { checkLimitsAfter } from "../rg/service";
 import { realtimeBus } from "../realtime/bus";
 import { captureException, log } from "../observability";
 import type { LeagueKey, MarketType, SportsbookKey } from "../types";
@@ -70,17 +73,53 @@ export async function gatherPlanInput(prisma: PrismaClient, now: Date, cfg: Budg
   return { now, events, lastOdds, lastScores, lastOddsCost, spentToday, remaining: provider.health?.quotaRemaining ?? null, cfg };
 }
 
+export interface SettlementResult {
+  users: number;
+  settled: number;
+  /** Not settled automatically (e.g. a fuzzy match or a line conflict); the user reviews them on the Tracker. */
+  pendingReview: number;
+  skipped?: string;
+}
+
 export interface TickResult {
   plan: Plan;
   ran: { kind: "odds" | "scores"; league: LeagueKey; ok: boolean; detail: string }[];
+  settlement: SettlementResult | null;
   clv: { checked: number; captured: number; unavailable: number } | null;
+}
+
+/**
+ * Settles open tracked bets on games that are final, with the same rules as a Tracker
+ * visit (lib/tracker/auto-settle.ts: only exact-match results settle themselves) and the
+ * same limit check afterwards (RG stage C). Free, so it runs every tick: that also covers
+ * games that became final while the scheduler wasn't running. A bet settled by a Tracker
+ * visit at the same moment is settled once (settleTrackedBet locks it; onlyIfStatus "open").
+ */
+export async function settleFinishedGames(prisma: PrismaClient, now: Date): Promise<SettlementResult> {
+  // auto-settlement goes through lib/user-activity.ts, which only uses Postgres in real mode
+  if (process.env.USE_MOCK_DATA !== "false") return { users: 0, settled: 0, pendingReview: 0, skipped: 'USE_MOCK_DATA is not "false": settlement would use the in-memory store, not this database' };
+  const finals = await prisma.event.findMany({ where: { status: "final", canonicalStartAt: { gte: new Date(now.getTime() - 7 * DAY) } }, select: { id: true } });
+  if (finals.length === 0) return { users: 0, settled: 0, pendingReview: 0 };
+  const owners = await prisma.betEntry.findMany({ where: { status: "open", eventId: { in: finals.map((e) => e.id) } }, select: { userId: true }, distinct: ["userId"] });
+  const result: SettlementResult = { users: owners.length, settled: 0, pendingReview: 0 };
+  for (const { userId } of owners) {
+    try {
+      const r = await runAutoSettlement(userId);
+      result.settled += r.autoConfirmed.length;
+      result.pendingReview += r.pendingReview.length;
+      if (r.autoConfirmed.length) await checkLimitsAfter(userId, "auto_settled", null); // RG stage C: record a reached limit, as the Tracker visit does
+    } catch (error) {
+      captureException(error, { stage: "scheduled_settlement" }); // one user's failure doesn't stop the others
+    }
+  }
+  return result;
 }
 
 /** One tick. With `dryRun`, plans and reports without calling the provider or writing anything. */
 export async function runTick(prisma: PrismaClient, opts: { now?: Date; dryRun?: boolean; cfg?: BudgetConfig } = {}): Promise<TickResult> {
   const now = opts.now ?? new Date();
   const plan = planTick(await gatherPlanInput(prisma, now, opts.cfg ?? budgetFromEnv()));
-  const result: TickResult = { plan, ran: [], clv: null };
+  const result: TickResult = { plan, ran: [], settlement: null, clv: null };
   if (opts.dryRun) return result;
 
   for (const action of plan.actions) {
@@ -108,12 +147,18 @@ export async function runTick(prisma: PrismaClient, opts: { now?: Date; dryRun?:
       captureException(error, { stage: "scheduled_ingest_derived" });
     }
   }
+  // free: settle bets on finished games, before CLV, so both see the same tick
+  try {
+    result.settlement = await settleFinishedGames(prisma, now);
+  } catch (error) {
+    captureException(error, { stage: "scheduled_settlement" });
+  }
   // free: closing prices for any tracked game that started 15+ minutes ago
   try {
     result.clv = await captureClosingLines({ now });
   } catch (error) {
     captureException(error, { stage: "scheduled_ingest_clv" });
   }
-  log.info("scheduled_ingest_tick", { cap: plan.cap, ran: result.ran.map((r) => `${r.kind}:${r.league}:${r.ok ? "ok" : "failed"}`), skipped: plan.skipped.length, clv: result.clv });
+  log.info("scheduled_ingest_tick", { cap: plan.cap, ran: result.ran.map((r) => `${r.kind}:${r.league}:${r.ok ? "ok" : "failed"}`), skipped: plan.skipped.length, settlement: result.settlement, clv: result.clv });
   return result;
 }

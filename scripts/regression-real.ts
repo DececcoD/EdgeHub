@@ -253,6 +253,12 @@ async function main() {
       tick.ran.length === 0 && planned <= tick.plan.cap && (remaining === null || remaining - planned >= 25) && (await prisma.ingestionRun.count()) === runsBefore,
       `cap ${tick.plan.cap}, planned ${planned}, remaining ${remaining}`
     );
+    // the settlement step on live data: it settles only open bets on final games, so the expected count is known up front
+    const { settleFinishedGames } = await import("../lib/ingest/scheduler");
+    const finals = await prisma.event.findMany({ where: { status: "final", canonicalStartAt: { gte: new Date(Date.now() - 7 * 86_400_000) } }, select: { id: true } });
+    const owed = await prisma.betEntry.count({ where: { status: "open", eventId: { in: finals.map((e) => e.id) } } });
+    const settlement = await settleFinishedGames(prisma, new Date());
+    check("scheduler: settlement runs in real mode and only touches open bets on final games", !settlement.skipped && settlement.settled + settlement.pendingReview <= owed, `${JSON.stringify(settlement)}, owed ${owed}`);
   });
 
   await guard("prediction position round trip", async () => {

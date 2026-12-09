@@ -166,6 +166,23 @@ describe.skipIf(!enabled)("Postgres bet ledger (integration)", () => {
     await expect(prisma.predictionPosition.delete({ where: { id: pos.id } })).rejects.toThrow();
   });
 
+  it("two processes settling the same open bet at once settle it once, and the ledger stays right", async () => {
+    const userId = await db.ensureUserForEmail(`race-${run}@example.com`, "UTC");
+    for (let i = 0; i < 5; i++) {
+      const bet = await db.createBet(input(userId));
+      // the scheduler and a Tracker visit, both automatic, both seeing it open
+      const both = await Promise.all([
+        db.settleTrackedBet(userId, bet.id, "won", { settledBy: "system", onlyIfStatus: "open" }),
+        db.settleTrackedBet(userId, bet.id, "won", { settledBy: "system", onlyIfStatus: "open" })
+      ]);
+      expect(both.filter(Boolean)).toHaveLength(1);
+      expect(await prisma.betSettlement.count({ where: { betEntryId: bet.id } })).toBe(1);
+      // without the condition (two manual saves at once) both apply, one after the other: still one credit
+      await Promise.all([db.settleTrackedBet(userId, bet.id, "lost"), db.settleTrackedBet(userId, bet.id, "lost")]);
+    }
+    expect(await ledger.findLedgerMismatches(userId)).toEqual([]);
+  });
+
   it("one user's ledger is never visible to another", async () => {
     const a = await db.ensureUserForEmail(`ledger-a-${run}@example.com`, "UTC");
     const b = await db.ensureUserForEmail(`ledger-b-${run}@example.com`, "UTC");

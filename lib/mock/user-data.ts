@@ -154,11 +154,20 @@ export function settleTrackedBet(
   userId: string,
   betId: string,
   status: BetStatus,
-  opts?: { cashOutAmount?: number; cashOutStakePortion?: number; closingDecimalOdds?: number; historyNote?: HistoryNote; settledBy?: "system" | "user_confirmed" }
+  opts?: {
+    cashOutAmount?: number;
+    cashOutStakePortion?: number;
+    closingDecimalOdds?: number;
+    historyNote?: HistoryNote;
+    settledBy?: "system" | "user_confirmed";
+    /** Settle only if the bet is still in this status (automatic settlement passes "open"); otherwise returns null. */
+    onlyIfStatus?: BetStatus;
+  }
 ): TrackedBet | null {
   const list = betsByUser.get(userId);
   const bet = list?.find((b) => b.id === betId);
   if (!bet) return null;
+  if (opts?.onlyIfStatus && bet.status !== opts.onlyIfStatus) return null; // settled by someone else first
 
   const previousStatus = bet.status;
   const settled = settleBet({

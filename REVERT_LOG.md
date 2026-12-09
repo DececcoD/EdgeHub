@@ -772,3 +772,29 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208030000_ingestio
 ## Change log
 
 - **2026-12-08**: migration applied to the local database (1 user, 0 bets, 60 events, 14,324 snapshots, 1,951 runs before and after; dry-run tick against live data planned 6 of 7 credits and called nothing); scheduler not started; test:real 88/88 (6 gate checks skipped by design: the account is already eligible); committed with founder approval (not pushed).
+
+---
+
+# Revert log - scheduled settlement and the settlement lock (2026-12-08)
+
+## Restore point
+
+- Git tag `pre-scheduled-settlement` = `9d13aad`.
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-scheduled-settlement-20261208.dump` (sha256 starts `2cc348d960419603`).
+- No schema change.
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Lock and condition | `lib/db/user-activity.ts` (row locks; `onlyIfStatus`), `lib/mock/user-data.ts` (`onlyIfStatus`), `lib/tracker/auto-settle.ts` (passes `onlyIfStatus: "open"`) |
+| Scheduler | `lib/ingest/scheduler.ts` (`settleFinishedGames`), `scripts/ingest-schedule.ts` (reporting) |
+| Tests | `lib/db/ledger.integration.test.ts` (race), `lib/ingest/scheduler.integration.test.ts` (finished game settles, limit event), `lib/db/clv.integration.test.ts` (fixture), `scripts/regression-real.ts` |
+
+## Rollback
+
+`git revert --no-commit <commit>`, rebuild, and restart the app and the scheduler. Bets settled by the scheduler stay settled, with `settledBy = "system"` and an audit line, exactly like Tracker-visit settlements. **Note:** reverting also removes the lock, which brings back the double-settlement race whenever two processes settle at once. To keep scheduler settlement off but keep the fix, revert only the `lib/ingest/scheduler.ts` change.
+
+## Change log
+
+- **2026-12-08**: built and tested; no database change; test:real 89/89 against the rebuilt app (database identical before and after); committed with founder approval (not pushed).

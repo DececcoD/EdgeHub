@@ -19,6 +19,7 @@ describe.skipIf(!enabled)("scheduled ingestion (integration, stubbed provider)",
   let prisma: typeof import("../db/prisma").prisma;
   let server: Server;
   const requests: string[] = [];
+  let scoresBody = "[]"; // what the stub's scores endpoint returns
   let remaining = 2000; // cap (2000 - 25) / 30 = 65 a day: room for everything due (the budget itself is unit-tested)
   const env = { ...process.env };
   const run = randomUUID().slice(0, 8);
@@ -31,11 +32,12 @@ describe.skipIf(!enabled)("scheduled ingestion (integration, stubbed provider)",
       const cost = req.url!.includes("/scores/") ? 2 : 0;
       remaining -= cost;
       res.writeHead(200, { "content-type": "application/json", "x-requests-remaining": String(remaining), "x-requests-used": String(2000 - remaining), "x-requests-last": String(cost) });
-      res.end("[]");
+      res.end(req.url!.includes("/scores/") ? scoresBody : "[]");
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const port = (server.address() as { port: number }).port;
     process.env.DATABASE_URL = TEST_URL;
+    process.env.USE_MOCK_DATA = "false"; // settlement goes through lib/user-activity.ts, which needs real mode (set before the imports below)
     process.env.ODDS_PROVIDER_BASE_URL = `http://127.0.0.1:${port}`;
     process.env.ODDS_PROVIDER_API_KEY = "stub-key";
     process.env.NOTES_ENCRYPTION_KEY = randomBytes(32).toString("base64");
@@ -84,6 +86,51 @@ describe.skipIf(!enabled)("scheduled ingestion (integration, stubbed provider)",
     const input = await scheduler.gatherPlanInput(prisma, new Date(now.getTime() + 5 * 60_000), cfg);
     expect(input.spentToday).toBeGreaterThanOrEqual(2); // spend is counted from the recorded runs (plus anything else today in this scratch DB)
     expect(input.lastOddsCost.mlb).toBe(0); // an empty league costs nothing next time either
+  });
+
+  it("a finished game reported by the provider settles its tracked bets in the same tick, with the limit check a Tracker visit does", async () => {
+    const now = new Date();
+    const provider = await prisma.provider.findUniqueOrThrow({ where: { key: "the-odds-api" } });
+    await prisma.ingestionRun.deleteMany({ where: { providerId: provider.id, kind: { not: null } } });
+    const league = await prisma.league.findUniqueOrThrow({ where: { key: "nhl" } });
+    const [home, away] = await prisma.team.findMany({ where: { leagueId: league.id }, take: 2, orderBy: { name: "asc" } });
+    // a real-shaped game: teams, a moneyline market, and the provider's id for it
+    const event = await prisma.event.create({
+      data: {
+        leagueId: league.id,
+        canonicalStartAt: new Date(now.getTime() - 3 * 3600_000),
+        participants: { create: [{ teamId: home!.id, side: "home" }, { teamId: away!.id, side: "away" }] }
+      }
+    });
+    await prisma.market.create({
+      data: { eventId: event.id, marketType: "moneyline", lineKey: "current", outcomes: { create: [{ side: "home", label: home!.name, canonicalKey: "home" }, { side: "away", label: away!.name, canonicalKey: "away" }] } }
+    });
+    const providerEventId = `stub-${run}`;
+    await prisma.sourceEntity.create({ data: { providerId: provider.id, sourceKey: providerEventId, entityType: "event", canonicalEntityId: event.id } });
+    scoresBody = JSON.stringify([
+      { id: providerEventId, sport_key: "icehockey_nhl", commence_time: event.canonicalStartAt.toISOString(), completed: true, home_team: home!.name, away_team: away!.name, scores: [{ name: home!.name, score: "2" }, { name: away!.name, score: "4" }], last_update: now.toISOString() }
+    ]);
+
+    const userId = await db.ensureUserForEmail(`sched-settle-${run}@example.com`, "UTC");
+    await prisma.rgLimit.create({ data: { userId, kind: "loss", period: "week", amount: 5 } });
+    const placedAt = new Date(now.getTime() - 5 * 3600_000).toISOString();
+    const homeBet = await db.createBet({ userId, eventId: event.id, eventLabel: `${away!.name} @ ${home!.name}`, leagueKey: "nhl", marketType: "moneyline", selectionLabel: home!.name, sportsbookKey: "fanduel", placedAt, oddsAmerican: 100, stakeAmount: 10 });
+    const awayBet = await db.createBet({ userId, eventId: event.id, eventLabel: `${away!.name} @ ${home!.name}`, leagueKey: "nhl", marketType: "moneyline", selectionLabel: away!.name, sportsbookKey: "fanduel", placedAt, oddsAmerican: 120, stakeAmount: 4 });
+
+    const tick = await scheduler.runTick(prisma, { now, cfg });
+    expect(tick.ran.find((r) => r.kind === "scores" && r.league === "nhl")).toMatchObject({ ok: true, detail: "1 finished, 1 matched" });
+    expect(await prisma.event.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ status: "final", homeScore: 2, awayScore: 4 });
+    expect(tick.settlement).toMatchObject({ settled: 2, pendingReview: 0 });
+    const bets = new Map((await db.listBets(userId)).map((b) => [b.id, b]));
+    expect(bets.get(homeBet.id)).toMatchObject({ status: "lost", netProfit: -10 });
+    expect(bets.get(awayBet.id)).toMatchObject({ status: "won", netProfit: 4.8 });
+    const audit = await prisma.betSettlement.findFirstOrThrow({ where: { betEntryId: homeBet.id } });
+    expect(audit.settledBy).toBe("system");
+    // the $10 loss is over the $5 weekly loss limit: recorded, as a Tracker visit would
+    expect(await prisma.rgLimitEvent.count({ where: { userId, trigger: "auto_settled" } })).toBe(1);
+
+    // the next tick finds nothing left to settle
+    expect((await scheduler.runTick(prisma, { now: new Date(now.getTime() + 5 * 60_000), dryRun: false, cfg })).settlement).toMatchObject({ settled: 0 });
   });
 
   it("budget settings come from the environment, with safe defaults", () => {
