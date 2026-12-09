@@ -826,3 +826,29 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208030000_ingestio
 ## Change log
 
 - **2026-12-08**: built and tested; no database change; test:real 90/90 against the rebuilt app (banner shown as "stale", NFL listed; database identical before and after); committed with founder approval (not pushed).
+
+---
+
+# Revert log - per-request CSP nonce (audit §7 #12, 2026-12-08)
+
+## Restore point
+
+- Git tag `pre-csp-nonce` = `f97f78e`.
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-csp-nonce-20261208.dump` (sha256 starts `bd7d619008b8d4dc`).
+- No schema change, no data change.
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Policy | `lib/security/csp.ts` (new), `middleware.ts` (nonce per request, on request and response) |
+| Rendering | `app/layout.tsx` (`dynamic = "force-dynamic"`: nothing pre-built) |
+| Tests | `lib/security/csp.test.ts`, `e2e/csp.spec.ts` (new); `scripts/regression-real.ts` (nonce checks on 4 pages) |
+
+## Rollback
+
+`git revert --no-commit <commit>`, then rebuild (`npm run build`) and restart the app. The ten public pages go back to being pre-built and `script-src` back to `'unsafe-inline'`. **Don't** revert only `app/layout.tsx`: the nonce policy without per-request rendering blocks every script on the ten formerly static pages (the mutation check shows exactly that).
+
+## Change log
+
+- **2026-12-08**: built and tested; no database change; test:real 94/94 against the rebuilt app (every script on /, /login, /dashboard and /markets carries the nonce; database identical before and after); committed with founder approval (not pushed).

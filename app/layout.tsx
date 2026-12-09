@@ -5,6 +5,11 @@ import "./globals.css";
 
 const IS_CLERK = process.env.AUTH_PROVIDER === "clerk";
 
+// Every page renders per request, so its scripts carry that request's CSP
+// nonce (middleware.ts, lib/security/csp.ts; audit §7 #12). A page pre-built
+// at build time would carry no nonce, and the browser would block its scripts.
+export const dynamic = "force-dynamic";
+
 const display = Space_Grotesk({
   subsets: ["latin"],
   weight: ["500", "700"],

@@ -169,6 +169,16 @@ async function main() {
     const r = await api("GET", "/dashboard");
     const csp = r.headers.get("content-security-policy") ?? "";
     check("CSP header present, no unsafe-eval", csp.includes("default-src 'self'") && !csp.includes("unsafe-eval"));
+    // audit §7 #12: script-src allows only this response's nonce, and every script on the page carries it
+    for (const path of ["/", "/login", "/dashboard", "/markets"]) {
+      const page = await api("GET", path);
+      const policy = page.headers.get("content-security-policy") ?? "";
+      const scriptSrc = policy.split("; ").find((d) => d.startsWith("script-src ")) ?? "";
+      const nonce = /'nonce-([A-Za-z0-9+/=]+)'/.exec(scriptSrc)?.[1];
+      const scripts: string[] = (page.text as string).match(/<script\b[^>]*>/g) ?? [];
+      const missing = scripts.filter((tag) => !tag.includes(`nonce="${nonce}"`)).length;
+      check(`CSP nonce on ${path}: no inline scripts allowed, all ${scripts.length} scripts carry the nonce`, Boolean(nonce) && !scriptSrc.includes("unsafe-inline") && scripts.length > 0 && missing === 0, `${missing} without it; ${scriptSrc.slice(0, 60)}`);
+    }
     check("X-Frame-Options DENY", r.headers.get("x-frame-options") === "DENY");
     check("HSTS present", Boolean(r.headers.get("strict-transport-security")));
   });

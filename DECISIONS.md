@@ -646,3 +646,27 @@ Follows scheduled ingestion: results arrived on a schedule, but bets settled onl
 **If the check fails:** the banner renders nothing rather than taking the page down; per-quote badges still show each price's age.
 
 **Left alone:** the top bar's "Live" dot. It reports the real-time push connection, not price age (its tooltip says so), and the banner now covers price age. Renaming it is a separate, small wording decision.
+
+## Engineering decision: per-request CSP nonce; no inline scripts; every page rendered per request (audit §7 #12, 2026-12-08)
+
+**Reverses** the Section 14 QA decision recorded in `middleware.ts`. Back then, a nonce broke the pages Next pre-built at build time (their nonce could never match the request's), so `script-src` kept `'unsafe-inline'`.
+
+**Founder decision (2026-12-08):** nonce everywhere, every page rendered per request. Chosen over two alternatives:
+- nonce on dynamic pages only, with `'unsafe-inline'` kept on the pre-built public pages (`/login` among them);
+- recording the finding as an accepted risk.
+
+**What it does**
+- **`lib/security/csp.ts`** builds the policy around a fresh 128-bit nonce: `script-src 'self' 'nonce-…' 'strict-dynamic'`. That means no `'unsafe-inline'` and no `'unsafe-eval'`; `'strict-dynamic'` lets the trusted scripts load the app's own chunks. Every other directive is unchanged. `style-src` still allows inline styles (React style attributes, next/font); the finding is about scripts.
+- **`middleware.ts`** sets the policy on the request as well as the response. Next reads the nonce from the request's `Content-Security-Policy` header and puts it on every script it renders, confirmed in `next/dist/server/app-render/app-render.js` (lines 108–109). ClerkProvider reads it from the same place (`x-nonce` is set too).
+- **`app/layout.tsx`** sets `export const dynamic = "force-dynamic"`. Ten pages were pre-built before: `/`, `/login`, `/pricing`, `/calculator`, `/faq`, `/methodology`, `/privacy`, `/terms`, `/responsible-use` and not-found. Now `.next/prerender-manifest.json` lists none.
+
+**Cost:** those ten pages render on each visit instead of being served as static HTML. That's a few milliseconds of server work, and their HTML can't be cached at a CDN.
+
+**Proof it holds:** the e2e spec checks every pre-built-before page, `/signup` and a 404:
+- every `<script>` in the raw HTML carries the response's nonce;
+- the nonce changes per request;
+- in a real browser, Next's client boots with no CSP violation.
+
+With per-request rendering removed (mutation check), it fails on exactly the ten formerly static pages, the same way the earlier attempt broke.
+
+**Unchanged, and still open:** with `AUTH_PROVIDER=clerk`, Clerk's scripts and API live on Clerk's domains, which `connect-src`/`img-src`/`frame-src` don't list (they didn't before either). Clerk mode was never run against a real account (finding #14). Before turning it on, add Clerk's domains, using Clerk's `createContentSecurityPolicyHeaders` as a reference.
