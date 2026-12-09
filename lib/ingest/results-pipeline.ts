@@ -41,6 +41,9 @@ export async function ingestResultsForLeague(prisma: PrismaClient, league: Leagu
     const run = await prisma.ingestionRun.create({
       data: {
         providerId,
+        kind: "scores",
+        league,
+        creditsUsed: 0, // nothing was requested
         status: "skipped",
         finishedAt: new Date(),
         errorSummary: `Circuit breaker open for "${PROVIDER_KEY}" - skipped without calling the provider. Will retry once the cooldown elapses.`
@@ -49,7 +52,7 @@ export async function ingestResultsForLeague(prisma: PrismaClient, league: Leagu
     return { runId: run.id, eventsFetched: 0, eventsCompleted: 0, eventsMatched: 0, eventsUnmatched: 0, circuitBreakerOpen: true };
   }
 
-  const run = await prisma.ingestionRun.create({ data: { providerId, status: "running" } });
+  const run = await prisma.ingestionRun.create({ data: { providerId, status: "running", kind: "scores", league } });
   const startedAt = Date.now();
 
   try {
@@ -84,7 +87,7 @@ export async function ingestResultsForLeague(prisma: PrismaClient, league: Leagu
 
     await prisma.ingestionRun.update({
       where: { id: run.id },
-      data: { status: "success", finishedAt: new Date(), recordsProcessed: matched }
+      data: { status: "success", finishedAt: new Date(), recordsProcessed: matched, creditsUsed: quota.lastCost }
     });
 
     await prisma.providerHealth.upsert({

@@ -56,6 +56,9 @@ export async function ingestLeague(
     const run = await prisma.ingestionRun.create({
       data: {
         providerId,
+        kind: "odds",
+        league: params.league,
+        creditsUsed: 0, // nothing was requested
         status: "skipped",
         finishedAt: new Date(),
         errorSummary: `Circuit breaker open for "${PROVIDER_KEY}" - skipped without calling the provider. Will retry once the cooldown elapses.`
@@ -68,7 +71,7 @@ export async function ingestLeague(
     await Promise.all(params.sportsbooks.map(async (key) => [key, await getOrThrowId(prisma, "sportsbook", key)] as const))
   );
 
-  const run = await prisma.ingestionRun.create({ data: { providerId, status: "running" } });
+  const run = await prisma.ingestionRun.create({ data: { providerId, status: "running", kind: "odds", league: params.league } });
   const startedAt = Date.now();
 
   try {
@@ -135,7 +138,8 @@ export async function ingestLeague(
         status: warnings.length > 0 ? "partial" : "success",
         finishedAt: new Date(),
         recordsProcessed: snapshotsWritten,
-        errorSummary: warnings.length > 0 ? warnings.slice(0, 20).join(" | ") : null
+        errorSummary: warnings.length > 0 ? warnings.slice(0, 20).join(" | ") : null,
+        creditsUsed: fetched.quota.lastCost // the provider's own figure (x-requests-last): 0 when no games came back
       }
     });
 

@@ -574,3 +574,34 @@ Before this, a bet's closing price was only ever set by hand (when settling thro
 **Why the 60-minute window:** the measurement that set this rule, on the live data: with ingestion stopped, the median last pre-start snapshot is **18 hours** before the start, and 2,266 snapshots were taken after games started (live prices). Without a freshness rule, a day-old price would be reported as the close. Until odds ingestion runs on a schedule (waiting on hosting, audit §7 #9), most real bets will honestly show "unavailable: too early".
 
 **Mock mode:** nothing is captured; the mock store has no snapshots, and a closing price is never invented. Mock bets show "Checked after the game starts" unless the user enters a closing price.
+
+## Engineering decision: scheduled odds and results ingestion on a credit budget (2026-12-08)
+
+Unblocks real-mode auto-settlement (games only become final through results ingestion) and CLV capture (which needs a price within 60 minutes of each start).
+
+**Founder decision:** stay on the Odds API free plan (500 credits a month), and spend credits on tracked bets first. Nothing is purchased or deployed.
+
+**The numbers that drove it** (Odds API docs, read 2026-12-08):
+- Odds for one league with our 3 markets and 4 bookmakers cost 3 credits (the bookmakers count as 1 region), and nothing when no games come back.
+- Scores with `daysFrom` cost 2 credits.
+- A pre-start pull for every start time, plus results, needs about 1,500–1,800 credits a month. That is 3–4 times the free plan.
+- The key had 256 credits left. The paid tier above free is 20,000 credits for $30 a month.
+
+**What it does** (`lib/ingest/schedule.ts` pure planner; `lib/ingest/scheduler.ts` runner; `npm run ingest:schedule`)
+- **Every 5 minutes, in priority order:**
+  1. results for leagues with a tracked open bet whose game should be over (2.5+ hours after the start, within the 3-day scores window; retried every 2 hours);
+  2. an odds pull 10–50 minutes before a tracked game starts, unless an earlier pull already falls within its closing window;
+  3. one refresh per league per day, which is how new games appear;
+  4. pre-start pulls for games nobody has bet on, only within the first three quarters of the day's budget.
+- **Budget:** each day may spend what's left above a reserve (default 25), spread evenly until the quota resets. The docs don't state the reset date; it is on the account page and can be set as `ODDS_API_QUOTA_RESET_DAY`. When it's unset, 30 days is assumed, which can only under-spend.
+  - Spend is counted from each run's recorded cost, the provider's own `x-requests-last` header. A failed call is counted at full price, since it may still be charged.
+  - A league whose last pull cost 0 (off-season) is planned at 0.
+- **After each tick, at no credit cost:** derived snapshots and the realtime tick (as `npm run ingest` does), and CLV capture for all users. Settlement still happens on each user's Tracker visit, as before.
+- **`ingestion_runs`** gains `kind`, `league` and `creditsUsed`, so the scheduler knows when each league was last pulled and what has been spent.
+- **Runs on this machine only,** like the ESPN watcher, and only while it's running. `--once` runs one tick; `--dry-run` shows the plan without calling anything.
+
+**What to expect on the free plan:** with 256 credits left and the reset date unknown, the budget is 7 credits a day. Tracked bets come first; daily refreshes rotate through the leagues as budget allows. Most games nobody has bet on won't get a CLV-grade closing price. Raising `ODDS_API_MONTHLY_CREDITS` after an upgrade is the only change needed.
+
+**Known limits:**
+- `x-requests-last` reports the last request only. If the HTTP client retried within one run, earlier attempts aren't counted, so the recorded spend can be low. The budget re-reads the provider's `x-requests-remaining` after every successful call, which corrects it.
+- Settlement isn't triggered by the scheduler; it runs on the next Tracker visit, unchanged.

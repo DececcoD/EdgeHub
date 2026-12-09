@@ -726,3 +726,49 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208020000_clv_capt
 ## Change log
 
 - **2026-12-08**: migration applied to the local database (1 user, 0 bets, 60 events, 14,324 snapshots before and after; `npm run clv -- capture` checked 0 bets); test:real 93/93 (real game: stale 17-hour-old price refused, reason recorded); committed with founder approval (not pushed).
+
+---
+
+# Revert log - scheduled odds and results ingestion (2026-12-08)
+
+## Restore point
+
+- Git tag `pre-scheduled-ingest` = `15dda8c`.
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-scheduled-ingest-20261208.dump` (sha256 starts `25861b23a6d9fa4c`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261208030000_ingestion_run_kind` adds `kind`, `league`, `creditsUsed` and an index to `ingestion_runs` |
+| Planner / runner | new `lib/ingest/schedule.ts`, `lib/ingest/scheduler.ts`, `scripts/ingest-schedule.ts`; `package.json` (`ingest:schedule`); `.env.example` |
+| Pipelines | `lib/ingest/pipeline.ts`, `lib/ingest/results-pipeline.ts` record kind, league and cost |
+| Tests | new `lib/ingest/schedule.test.ts`, `lib/ingest/scheduler.integration.test.ts`; `scripts/regression-real.ts`; `.github/workflows/ci.yml` |
+
+## Rollback options
+
+### A. Stop it
+
+Ctrl+C in the window running `npm run ingest:schedule`. Nothing else runs on a schedule; manual `npm run ingest` and `npm run ingest:results` work as before.
+
+### B. Code only
+
+`git revert --no-commit <commit>`, rebuild. The new columns stay and are ignored.
+
+### C. Also undo the schema
+
+After B. This loses the record of which runs were which and what they cost:
+
+```sql
+DROP INDEX "ingestion_runs_providerId_kind_league_startedAt_idx";
+ALTER TABLE "ingestion_runs" DROP COLUMN "kind", DROP COLUMN "league", DROP COLUMN "creditsUsed";
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208030000_ingestion_run_kind';
+```
+
+### D. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, so prefer A–C.
+
+## Change log
+
+- **2026-12-08**: migration applied to the local database (1 user, 0 bets, 60 events, 14,324 snapshots, 1,951 runs before and after; dry-run tick against live data planned 6 of 7 credits and called nothing); scheduler not started; test:real 88/88 (6 gate checks skipped by design: the account is already eligible); committed with founder approval (not pushed).

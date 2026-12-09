@@ -24,6 +24,7 @@
     "ingest:predictions": "tsx scripts/ingest-predictions.ts",
     "ingest:results": "tsx scripts/ingest-results.ts",
     "ingest:live": "tsx scripts/ingest-live.ts",
+    "ingest:schedule": "tsx scripts/ingest-schedule.ts",
     "ledger": "tsx scripts/ledger.ts",
     "clv": "tsx scripts/clv.ts"
   },

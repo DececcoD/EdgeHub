@@ -808,7 +808,14 @@ model IngestionRun {
   status           String    @default("running") // "running" | "success" | "failed" | "partial"
   recordsProcessed Int       @default(0)
   errorSummary     String?
+  // Scheduled ingestion (2026-12-08): what this run fetched and what it cost, so the
+  // scheduler knows when each league was last pulled and what has been spent.
+  // kind "odds" | "scores" (Odds API runs; null for older runs and other providers).
+  kind             String?
+  league           String?
+  creditsUsed      Int? // the provider's x-requests-last; null when unknown (failed or skipped)
 
+  @@index([providerId, kind, league, startedAt])
   @@map("ingestion_runs")
 }
 

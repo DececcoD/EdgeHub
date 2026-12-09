@@ -242,6 +242,19 @@ async function main() {
     );
   });
 
+  await guard("scheduled ingestion plans against live data (dry run, no provider calls)", async () => {
+    const { runTick } = await import("../lib/ingest/scheduler");
+    const runsBefore = await prisma.ingestionRun.count();
+    const tick = await runTick(prisma, { dryRun: true, cfg: { monthlyCredits: 500, reserve: 25, resetDay: null } });
+    const remaining = (await prisma.providerHealth.findFirst({ where: { provider: { key: "the-odds-api" } } }))?.quotaRemaining ?? null;
+    const planned = tick.plan.actions.reduce((t, a) => t + a.cost, 0);
+    check(
+      "scheduler: plan fits the day's budget and the reserve; nothing called or written",
+      tick.ran.length === 0 && planned <= tick.plan.cap && (remaining === null || remaining - planned >= 25) && (await prisma.ingestionRun.count()) === runsBefore,
+      `cap ${tick.plan.cap}, planned ${planned}, remaining ${remaining}`
+    );
+  });
+
   await guard("prediction position round trip", async () => {
     const r = await api("POST", "/api/v1/predictions/positions", {
       provider: "kalshi", providerMarketId: "REGRESSION-1", marketTitle: "Regression market", outcomeLabel: "Yes", entryPrice: 0.5, stakeAmount: 10
