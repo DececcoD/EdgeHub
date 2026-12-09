@@ -798,3 +798,31 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208030000_ingestio
 ## Change log
 
 - **2026-12-08**: built and tested; no database change; test:real 89/89 against the rebuilt app (database identical before and after); committed with founder approval (not pushed).
+
+---
+
+# Revert log - data-status banner and outage-aware quote freshness (audit M09.03, 2026-12-08)
+
+## Restore point
+
+- Git tag `pre-outage-banner` = `9b9afe9`.
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-outage-banner-20261208.dump` (sha256 starts `df65191008e17878`).
+- No schema change, no data change.
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Status logic | `lib/data-status/status.ts` (new, pure), `lib/db/data-status.ts` (new, queries), `lib/data-source.ts` (`getDataStatus`) |
+| Banner | `components/data-status/data-status-banner.tsx` (new), `app/(app)/layout.tsx` |
+| Outage-aware freshness | `lib/db/queries.ts` (`loadMarketViews` reads the circuit breaker; `buildMarketView` passes `providerAvailable`) |
+| Tests | `lib/data-status/status.test.ts`, `lib/db/data-status.integration.test.ts`, `e2e/data-status.spec.ts` (new); `lib/db/queries.lines.test.ts` (Prisma mock gains `providerHealth`); `scripts/regression-real.ts` |
+| Docs | `AUDIT_UPDATE_2026-12-08.md` (new scorecard); pointer in `AUDIT_UPDATE_2026-12-07.md` |
+
+## Rollback
+
+`git revert --no-commit <commit>`, then rebuild and restart the app. Nothing is stored, so nothing needs undoing in the database. To keep the banner but drop the freshness change, revert only the `lib/db/queries.ts` hunks and the Prisma mock line in `lib/db/queries.lines.test.ts`.
+
+## Change log
+
+- **2026-12-08**: built and tested; no database change; test:real 90/90 against the rebuilt app (banner shown as "stale", NFL listed; database identical before and after); committed with founder approval (not pushed).

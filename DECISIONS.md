@@ -626,3 +626,23 @@ Follows scheduled ingestion: results arrived on a schedule, but bets settled onl
 **Test fixture fixed:** the CLV integration test created a game without its two teams, which no real game has (ingestion creates them together, and all 60 live games have both). Market views can't be built for such a game, so the shared scratch database broke settlement in the scheduler test. The fixture now has both teams.
 
 **Unchanged:** a user on a break (RG stage D) still has bets settled. A result is a fact about a bet already placed, not new gambling activity. The Tracker visit still settles too, as before.
+
+## Engineering decision: a data-status banner on every signed-in page; outages make quotes unavailable in real mode (audit M09.03, 2026-12-08)
+
+**Gap closed:** provider outages and stale prices were visible only on the admin console. Since the 2026-12-08 decision to stay on the free Odds API plan, prices are refreshed a few times a day, not continuously, so most of the time they aren't live. Users deserve to be told that plainly, not left to read the per-quote badges.
+
+**What users see:** a one-line banner under the top bar on every signed-in page (`components/data-status/data-status-banner.tsx`, mounted in `app/(app)/layout.tsx`):
+- **Provider down** (red): the odds provider's circuit breaker is open. Prices aren't updating, results may be late, and it gives the time of the last successful update.
+- **Prices aren't live** (amber): some league with scheduled upcoming games had its prices last fetched more than 10 minutes ago, or never. The limit is the existing `HARD_EXPIRY_SECONDS`, after which a quote is "stale" and leaves every ranking. The banner lists each such league with its age ("NFL 2 h ago").
+- **Both warnings** tell the user to check the price at the sportsbook before betting.
+- **Nothing** while prices are live and the provider answers. A league with no upcoming games isn't mentioned.
+
+**Why "last fetched", not the quote's `observedAt`:** `observedAt` is when a bookmaker last *changed* a price. A price fetched a minute ago can have an `observedAt` from yesterday and still be current. Every fetch stores a snapshot with `fetchedAt`, so the newest `fetchedAt` across a league's upcoming games is exactly when the prices on screen were fetched. It needs no run tags, which older ingestion runs don't have.
+
+**Bug fixed (same requirement):** real-mode market views never passed the provider's state into `computeFreshness`. The demo store did, and `computeFreshness` documents that an outage takes priority ("never let a suppressed source pass as current"). So with the circuit breaker open, a quote fetched just before the outage could still show as current and be ranked. `loadMarketViews` now reads the breaker (one extra small query, alongside the existing one), and while it is open every quote is "unavailable". A mutation check confirmed the integration test fails without this.
+
+**Demo mode:** `getDataStatus` returns "ok", because demo prices are generated on each request and no outage is simulated.
+
+**If the check fails:** the banner renders nothing rather than taking the page down; per-quote badges still show each price's age.
+
+**Left alone:** the top bar's "Live" dot. It reports the real-time push connection, not price age (its tooltip says so), and the banner now covers price age. Renaming it is a separate, small wording decision.

@@ -1,6 +1,6 @@
 # EdgeHub: scorecard update after backlog #6 (responsible gambling)
 
-Update date: 2026-12-07 · Repository at commit `eade29e` (branch `main`, pushed) · Builds on `AUDIT_UPDATE_2026-12-06.md`, which stays as the record of the sprint.
+Update date: 2026-12-07 · Repository at commit `eade29e` (branch `main`, pushed) · Builds on `AUDIT_UPDATE_2026-12-06.md`, which stays as the record of the sprint. · **Superseded in part by `AUDIT_UPDATE_2026-12-08.md`** (settlement, ledger and ingestion stages; security finding #9).
 
 Same requirements document (`Betting_Platform_Claude_Audit.md`) and same rule: **Verified** means confirmed by passing tests that exercise the requirement against its acceptance criteria, or by watching it work on live data. Only the rows below changed; every other row in the 12-06 matrix stands.
 

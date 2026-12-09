@@ -39,6 +39,7 @@ import { prisma } from "./prisma";
 const cache: typeof reactCache =
   typeof reactCache === "function" ? reactCache : (<T extends (...args: any[]) => any>(fn: T): T => fn) as typeof reactCache;
 import { computeFreshness } from "../calc/freshness";
+import { isOddsProviderDown } from "./data-status";
 import { parseLineKey } from "../markets/lines";
 import { activeQuoteKeys, computeOutcomeViews, isEligible } from "../markets/outcome-views";
 import { SLA_SECONDS, HARD_EXPIRY_SECONDS } from "../calc/freshness-config";
@@ -135,7 +136,7 @@ function buildEventSummary(marketRow: { event: any }): EventSummary {
  * markets); those are hidden from listings and rankings but still resolve
  * by ID, so an old analyzer link shows "unavailable" rather than a 404.
  */
-function buildMarketView(marketRow: any, activeKeys: Set<string>): { view: MarketView; active: boolean } {
+function buildMarketView(marketRow: any, activeKeys: Set<string>, providerAvailable = true): { view: MarketView; active: boolean } {
   const event = buildEventSummary(marketRow);
   const marketType = marketRow.marketType as MarketType;
   const line = parseLineKey(marketType, marketRow.lineKey);
@@ -159,7 +160,8 @@ function buildMarketView(marketRow: any, activeKeys: Set<string>): { view: Marke
             observedAt: row.snapshot.observedAt,
             now,
             targetSlaSeconds: SLA_SECONDS[marketType],
-            hardExpirySeconds: HARD_EXPIRY_SECONDS
+            hardExpirySeconds: HARD_EXPIRY_SECONDS,
+            providerAvailable // an open circuit breaker makes every quote "unavailable", as the demo store already does
           }).state
         })
       )
@@ -196,7 +198,7 @@ function buildMarketView(marketRow: any, activeKeys: Set<string>): { view: Marke
  * instead of hitting Postgres twice.
  */
 const loadMarketViews = cache(async (): Promise<{ active: MarketView[]; inactive: MarketView[] }> => {
-  const marketRows = await prisma.market.findMany({ include: marketInclude });
+  const [marketRows, providerDown] = await Promise.all([prisma.market.findMany({ include: marketInclude }), isOddsProviderDown()]);
   const activeKeys = activeQuoteKeys(
     marketRows.flatMap((m: any) =>
       m.outcomes.flatMap((o: any) =>
@@ -210,7 +212,7 @@ const loadMarketViews = cache(async (): Promise<{ active: MarketView[]; inactive
       )
     )
   );
-  const built = marketRows.map((row: any) => buildMarketView(row, activeKeys));
+  const built = marketRows.map((row: any) => buildMarketView(row, activeKeys, !providerDown));
   const views = built.filter((b) => b.active).map((b) => b.view);
   const inactive = built.filter((b) => !b.active).map((b) => b.view);
 

@@ -10,6 +10,8 @@ import * as real from "./db/queries";
 import { listMockPredictionMarkets } from "./predictions/mock-data";
 import { prisma } from "./db/prisma";
 import { listPredictionMarkets as listRealPredictionMarkets } from "./db/predictions-queries";
+import { getDataStatus as getRealDataStatus } from "./db/data-status";
+import type { DataStatus } from "./data-status/status";
 import type { LeagueKey, MarketType, SportsbookKey } from "./types";
 
 const USE_MOCK = process.env.USE_MOCK_DATA !== "false";
@@ -55,6 +57,15 @@ export async function listLeagues(): Promise<{ key: LeagueKey; name: string }[]>
 
 export async function getProviderHealth() {
   return USE_MOCK ? mock.getProviderHealth() : real.getProviderHealth();
+}
+
+/**
+ * Whether prices are live and the odds provider is answering, for the banner
+ * on every signed-in page (audit M09.03). Demo mode generates its prices on
+ * each request and simulates no outage, so it has nothing to report.
+ */
+export async function getDataStatus(): Promise<DataStatus> {
+  return USE_MOCK ? { level: "ok" } : getRealDataStatus();
 }
 
 /** Section 15.2's prediction markets (Kalshi/Polymarket) - matching

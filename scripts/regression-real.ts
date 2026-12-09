@@ -143,6 +143,22 @@ async function main() {
       check(`page ${p}`, r.status === 200, `${r.status}`);
     });
   }
+  await guard("data-status banner", async () => {
+    // the banner on a signed-in page says what the database says: level, and which leagues are listed
+    const { getDataStatus } = await import("../lib/db/data-status");
+    const expected = await getDataStatus();
+    const html = (await api("GET", "/markets")).text as string;
+    if (expected.level === "ok") {
+      check("data-status banner: absent while prices are live and the provider answers", !html.includes('aria-label="Data status"'));
+    } else {
+      const shown = [...html.matchAll(/data-league="([a-z]+)"/g)].map((m) => m[1]);
+      check(
+        `data-status banner: shown as "${expected.level}", listing the leagues with upcoming games`,
+        html.includes(`data-level="${expected.level}"`) && JSON.stringify(shown) === JSON.stringify(expected.leagues.map((l) => l.leagueKey)),
+        `${expected.leagues.map((l) => `${l.label} ${l.age}`).join(", ")}; page lists ${shown.join(",") || "none"}`
+      );
+    }
+  });
   await guard("unknown outcome", async () => {
     const r = await api("GET", "/analyzer/00000000-0000-0000-0000-000000000000");
     check("unknown outcome is a 404 page, not a 500", r.status === 404, `${r.status}`);

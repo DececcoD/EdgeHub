@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { americanToDecimal } from "../calc/odds";
 
 const state = vi.hoisted(() => ({ rows: [] as any[] }));
-vi.mock("./prisma", () => ({ prisma: { market: { findMany: async () => state.rows } } }));
+vi.mock("./prisma", () => ({ prisma: { market: { findMany: async () => state.rows }, providerHealth: { findFirst: async () => null } } })); // no health row: the provider counts as up
 
 import { findOutcome, getAllMarketViewsWithScores, getMarketById, listOpportunities } from "./queries";
 import { computeOutcomeViews } from "../markets/outcome-views";
