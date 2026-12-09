@@ -28,7 +28,7 @@ import type {
   TrackedBet
 } from "../types";
 import type { CreateBetInput, CreatePredictionPositionInput, HistoryNote } from "../mock/user-data";
-import { settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft, type LedgerEntryType } from "../ledger/entries";
+import { reversalOf, settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft, type LedgerEntryType } from "../ledger/entries";
 
 const DEFAULT_WATCHLIST = "My watchlist";
 const ALERT_EVENTS_SHOWN = 50; // the list shows recent history; the table keeps everything
@@ -120,10 +120,55 @@ export async function createBet(input: CreateBetInput): Promise<TrackedBet> {
 
 const ledgerData = (d: LedgerEntryDraft) => ({ type: d.type, amount: money(d.amount), effectiveAt: new Date(d.effectiveAt) });
 
-/** The user's bet ledger, oldest first (backlog #11). */
+type LedgerRow = Prisma.LedgerEntryGetPayload<{ include: { sportsbook: { select: { key: true } } } }>;
+const toLedgerEntry = (r: LedgerRow): LedgerEntry => ({
+  id: r.id,
+  userId: r.userId,
+  betEntryId: r.betEntryId,
+  type: r.type as LedgerEntryType,
+  amount: Number(r.amount),
+  effectiveAt: r.effectiveAt.toISOString(),
+  sportsbookKey: r.sportsbook?.key ?? null,
+  reversesId: r.reversesId
+});
+
+/** The user's ledger (bets and cash movements), in written order (backlog #11, M12.04). */
 export async function listLedgerEntries(userId: string): Promise<LedgerEntry[]> {
-  const rows = await prisma.ledgerEntry.findMany({ where: { userId }, orderBy: { seq: "asc" } }); // written order: a correction always reads before the result that replaced it
-  return rows.map((r) => ({ id: r.id, userId: r.userId, betEntryId: r.betEntryId, type: r.type as LedgerEntryType, amount: Number(r.amount), effectiveAt: r.effectiveAt.toISOString() }));
+  const rows = await prisma.ledgerEntry.findMany({ where: { userId }, include: { sportsbook: { select: { key: true } } }, orderBy: { seq: "asc" } }); // written order: a correction always reads before the result that replaced it
+  return rows.map(toLedgerEntry);
+}
+
+/** A deposit, withdrawal or fee (M12.04); the draft comes from lib/ledger/entries.ts cashMovementEntry. */
+export async function addCashMovement(userId: string, draft: LedgerEntryDraft, sportsbookKey: SportsbookKey | null): Promise<LedgerEntry> {
+  const row = await prisma.ledgerEntry.create({
+    data: { userId, ...ledgerData(draft), sportsbookId: sportsbookKey ? await sportsbookId(sportsbookKey) : null },
+    include: { sportsbook: { select: { key: true } } }
+  });
+  return toLedgerEntry(row);
+}
+
+/**
+ * Reverses one of the user's cash movements. The rule (lib/ledger/entries.ts reversalOf) is
+ * checked inside the transaction, and reversesId is unique, so two clicks can't reverse twice.
+ */
+export async function reverseCashMovement(userId: string, entryId: string): Promise<{ ok: true; entry: LedgerEntry } | { ok: false; reason: string }> {
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const target = await tx.ledgerEntry.findFirst({ where: { id: entryId, userId }, include: { sportsbook: { select: { key: true } } } });
+      if (!target) return { ok: false as const, reason: "No such entry." };
+      const already = await tx.ledgerEntry.findMany({ where: { reversesId: entryId }, select: { reversesId: true } });
+      const check = reversalOf(toLedgerEntry(target), already);
+      if (!check.ok) return check;
+      const row = await tx.ledgerEntry.create({
+        data: { userId, ...ledgerData(check.draft), reversesId: target.id, sportsbookId: target.sportsbookId },
+        include: { sportsbook: { select: { key: true } } }
+      });
+      return { ok: true as const, entry: toLedgerEntry(row) };
+    });
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return { ok: false, reason: "This entry has already been reversed." };
+    throw e;
+  }
 }
 
 export async function listBets(userId: string): Promise<TrackedBet[]> {

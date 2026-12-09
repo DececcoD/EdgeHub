@@ -66,7 +66,7 @@ async function api(method: string, path: string, body?: unknown, cookie?: string
 }
 
 // Everything created, for cleanup.
-const created = { bets: [] as string[], positions: [] as string[], alerts: [] as string[], watchlist: [] as string[], consents: [] as string[], deletionAudit: [] as string[], throwawayEmail: "" };
+const created = { bets: [] as string[], positions: [] as string[], alerts: [] as string[], watchlist: [] as string[], consents: [] as string[], ledger: [] as string[], deletionAudit: [] as string[], throwawayEmail: "" };
 
 async function main() {
   // --- 0. Server and mode ----------------------------------------------------
@@ -199,6 +199,17 @@ async function main() {
     const corrected = await api("PATCH", `/api/v1/tracker/${id}`, { status: "lost" });
     const afterCorrection = await prisma.ledgerEntry.findMany({ where: { betEntryId: id }, orderBy: { seq: "asc" } });
     check("ledger: a corrected result is reversed, not edited", corrected.status === 200 && afterCorrection.map((e) => e.type).join(",") === "stake,settlement,correction,settlement" && Math.abs(afterCorrection.reduce((t, e) => t + Number(e.amount), 0) + 10) < 0.01);
+    // audit M12.04: a deposit is stored apart from bets, reversed once, and never touches the bet ledger
+    const dep = await api("POST", "/api/v1/tracker/cash", { action: "add", type: "deposit", amount: 123.45, sportsbookKey: "fanduel" });
+    if (dep.json?.data?.entry?.id) created.ledger.push(dep.json.data.entry.id);
+    const depRow = dep.json?.data?.entry?.id ? await prisma.ledgerEntry.findUnique({ where: { id: dep.json.data.entry.id } }) : null;
+    check("cash: deposit stored with no bet, +123.45", dep.status === 201 && depRow?.betEntryId === null && Number(depRow?.amount) === 123.45 && depRow?.sportsbookId !== null, `${dep.status}`);
+    const rev = await api("POST", "/api/v1/tracker/cash", { action: "reverse", entryId: dep.json?.data?.entry?.id });
+    if (rev.json?.data?.entry?.id) created.ledger.push(rev.json.data.entry.id);
+    const again = await api("POST", "/api/v1/tracker/cash", { action: "reverse", entryId: dep.json?.data?.entry?.id });
+    check("cash: reversed once (second reversal refused)", rev.status === 201 && rev.json.data.entry.amount === -123.45 && again.status === 409, `${rev.status} ${again.status}`);
+    const cashList = await api("GET", "/api/v1/tracker/cash");
+    check("cash: summary nets to zero; bet ledger unaffected", cashList.status === 200 && cashList.json.data.summary.deposited === 0 && (await prisma.ledgerEntry.count({ where: { betEntryId: id } })) === 4);
   });
 
   await guard("prediction position round trip", async () => {
@@ -327,6 +338,7 @@ async function cleanup() {
     await prisma.ledgerEntry.deleteMany({ where: { betEntryId: id } }); // backlog #11: the bet's own ledger rows, written by this run
     await prisma.betEntry.deleteMany({ where: { id } });
   }
+  if (created.ledger.length) await prisma.ledgerEntry.deleteMany({ where: { id: { in: created.ledger } } }); // M12.04 cash rows this run wrote
   if (created.positions.length) await prisma.predictionPosition.deleteMany({ where: { id: { in: created.positions } } });
   for (const id of created.alerts) await api("DELETE", `/api/v1/alerts/${id}`);
   for (const outcomeId of created.watchlist) await api("DELETE", "/api/v1/watchlist", { outcomeId });
@@ -344,8 +356,9 @@ async function cleanup() {
   const left =
     (await prisma.betEntry.count({ where: { id: { in: created.bets } } })) +
     (await prisma.predictionPosition.count({ where: { id: { in: created.positions } } })) +
-    (await prisma.consentEvent.count({ where: { id: { in: created.consents } } }));
-  console.log(`cleanup: removed ${created.bets.length} bet(s), ${created.positions.length} position(s), ${created.consents.length} consent row(s); ${left} left behind`);
+    (await prisma.consentEvent.count({ where: { id: { in: created.consents } } })) +
+    (await prisma.ledgerEntry.count({ where: { id: { in: created.ledger } } }));
+  console.log(`cleanup: removed ${created.bets.length} bet(s), ${created.positions.length} position(s), ${created.consents.length} consent row(s), ${created.ledger.length} cash row(s); ${left} left behind`);
 }
 
 main()

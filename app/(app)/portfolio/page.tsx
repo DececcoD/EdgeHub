@@ -1,5 +1,7 @@
 import { getSessionOrDemo } from "@/lib/auth/session";
-import { activityUserId, listBets } from "@/lib/user-activity";
+import { activityUserId, listBets, listLedgerEntries } from "@/lib/user-activity";
+import { cashSummary, isCashMovement } from "@/lib/ledger/entries";
+import { CashMovements } from "@/components/portfolio/cash-movements";
 import { clvDecimalRatio, exposureByGroup, maxDrawdown, roi } from "@/lib/calc/performance";
 import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "@/lib/calc/format";
 import { EmptyState, Metric, Panel, PanelHeader } from "@/components/ui/primitives";
@@ -21,6 +23,7 @@ export default async function PortfolioPage() {
     { label: "All time", totals: resultTotals(activity, null, now) }
   ];
   const bets = await listBets(userId);
+  const cash = (await listLedgerEntries(userId)).filter((e) => isCashMovement(e.type)); // audit M12.04
   const settled = bets.filter((b) => b.status === "won" || b.status === "lost" || b.status === "push" || b.status === "void");
   const decisive = settled.filter((b) => b.status === "won" || b.status === "lost");
 
@@ -98,6 +101,8 @@ export default async function PortfolioPage() {
           </tbody>
         </table>
       </Panel>
+
+      <CashMovements entries={cash} summary={cashSummary(cash)} bettingNet={periods[2]!.totals.net} />
 
       {withClv.length < decisive.length && decisive.length > 0 && (
         <p className="text-xs text-caution-text">

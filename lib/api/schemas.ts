@@ -155,3 +155,15 @@ export const breakActionSchema = z.union([
   z.object({ action: z.literal("start"), kind: z.literal("self_exclusion"), duration: z.enum(["6m", "1y", "permanent"]), confirm: z.literal(true) }),
   z.object({ action: z.literal("return") })
 ]);
+
+/** Deposits, withdrawals and fees (audit M12.04). Amount is positive; the sign comes from the type. */
+export const cashMovementSchema = z.union([
+  z.object({
+    action: z.literal("add"),
+    type: z.enum(["deposit", "withdrawal", "fee"]),
+    amount: z.number().positive("Enter an amount above $0").max(1_000_000).multipleOf(0.01, "Use dollars and cents"),
+    sportsbookKey: sportsbookKeySchema.nullable().optional(),
+    effectiveAt: z.string().datetime().optional()
+  }),
+  z.object({ action: z.literal("reverse"), entryId: z.string().trim().min(1) })
+]);

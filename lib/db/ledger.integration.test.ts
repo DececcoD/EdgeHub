@@ -88,6 +88,40 @@ describe.skipIf(!enabled)("Postgres bet ledger (integration)", () => {
     expect(await prisma.ledgerEntry.count({ where: { userId } })).toBe(count);
   });
 
+  it("cash movements (M12.04): stored without a bet, reversed once (even when two reversals race), never in bet reconciliation, exported and deleted", async () => {
+    const { cashMovementEntry, cashSummary } = await import("../ledger/entries");
+    const account = await import("./account");
+    const userId = await db.ensureUserForEmail(`cash-${run}@example.com`, "UTC");
+    const other = await db.ensureUserForEmail(`cash-other-${run}@example.com`, "UTC");
+    await db.createBet(input(userId));
+    const draft = (t: "deposit" | "withdrawal" | "fee", n: number) => {
+      const c = cashMovementEntry(t, n, "2026-12-07T12:00:00.000Z");
+      if (!c.ok) throw new Error(c.reason);
+      return c.draft;
+    };
+    const dep = await db.addCashMovement(userId, draft("deposit", 500), "draftkings");
+    expect(dep).toMatchObject({ type: "deposit", amount: 500, betEntryId: null, sportsbookKey: "draftkings", reversesId: null });
+    await db.addCashMovement(userId, draft("withdrawal", 120.25), null);
+    const fee = await db.addCashMovement(userId, draft("fee", 3), "fanduel");
+
+    const [r1, r2] = await Promise.all([db.reverseCashMovement(userId, fee.id), db.reverseCashMovement(userId, fee.id)]);
+    expect([r1.ok, r2.ok].filter(Boolean)).toHaveLength(1); // the unique reversesId holds under a race
+    expect(await prisma.ledgerEntry.count({ where: { reversesId: fee.id } })).toBe(1);
+    expect(await db.reverseCashMovement(other, dep.id)).toEqual({ ok: false, reason: "No such entry." });
+
+    const entries = await db.listLedgerEntries(userId);
+    expect(cashSummary(entries)).toEqual({ deposited: 500, withdrawn: 120.25, fees: 0, netDeposited: 379.75 });
+    expect(await ledger.findLedgerMismatches(userId)).toEqual([]);
+    expect((await ledger.backfillLedger({ apply: false })).betsWithoutLedger).toBe(0); // cash rows don't confuse the backfill
+    expect(await db.listLedgerEntries(other)).toEqual([]);
+
+    const exported = await account.exportUserData(userId);
+    expect(exported.ledgerEntries.map((e) => e.type)).toEqual(["stake", "deposit", "withdrawal", "fee", "fee"]); // written order; the last fee is the reversal
+    const deleted = await account.deleteUserData(userId); // the reversal points at a row deleted in the same statement
+    expect(deleted.LedgerEntry).toBe(5);
+    expect(await prisma.ledgerEntry.count({ where: { userId } })).toBe(0);
+  });
+
   it("one user's ledger is never visible to another", async () => {
     const a = await db.ensureUserForEmail(`ledger-a-${run}@example.com`, "UTC");
     const b = await db.ensureUserForEmail(`ledger-b-${run}@example.com`, "UTC");

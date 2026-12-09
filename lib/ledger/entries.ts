@@ -17,7 +17,12 @@
  */
 import type { BetStatus } from "../calc/settlement";
 
-export type LedgerEntryType = "stake" | "settlement" | "cash_out" | "correction";
+export type BetLedgerType = "stake" | "settlement" | "cash_out" | "correction";
+/** Money moving between the user and a sportsbook account, not tied to a bet (M12.04). */
+export type CashMovementType = "deposit" | "withdrawal" | "fee";
+export type LedgerEntryType = BetLedgerType | CashMovementType;
+export const CASH_MOVEMENT_TYPES: CashMovementType[] = ["deposit", "withdrawal", "fee"];
+export const isCashMovement = (type: string): type is CashMovementType => (CASH_MOVEMENT_TYPES as string[]).includes(type);
 
 export interface LedgerEntryDraft {
   type: LedgerEntryType;
@@ -28,7 +33,12 @@ export interface LedgerEntryDraft {
 export interface LedgerEntry extends LedgerEntryDraft {
   id: string;
   userId: string;
-  betEntryId: string;
+  /** Null for cash movements. */
+  betEntryId: string | null;
+  /** Cash movements: the sportsbook account, if the user named one. */
+  sportsbookKey: string | null;
+  /** A reversal: the entry it undoes. */
+  reversesId: string | null;
 }
 
 export const cents = (n: number) => Math.round(n * 100) / 100;
@@ -76,10 +86,10 @@ export interface LedgerMismatch {
   actual: number;
 }
 
-/** Bets whose ledger doesn't add up to what the bet itself shows. Empty = reconciled. */
+/** Bets whose ledger doesn't add up to what the bet itself shows. Empty = reconciled. Cash movements are ignored. */
 export function reconcile(bets: BetForReconcile[], entries: Pick<LedgerEntry, "betEntryId" | "amount">[]): LedgerMismatch[] {
   const sums = new Map<string, number>();
-  for (const e of entries) sums.set(e.betEntryId, (sums.get(e.betEntryId) ?? 0) + e.amount);
+  for (const e of entries) if (e.betEntryId) sums.set(e.betEntryId, (sums.get(e.betEntryId) ?? 0) + e.amount);
   const out: LedgerMismatch[] = [];
   for (const b of bets) {
     const actual = cents(sums.get(b.id) ?? 0);
@@ -96,3 +106,59 @@ export function entriesForExistingBet(bet: { stakeAmount: number; oddsDecimal: n
   return out;
 }
 
+
+// ---------------------------------------------------------------------------
+// Cash movements (audit M12.04): deposits, withdrawals and fees.
+// Stored from the sportsbook account's side, like the bet entries: a deposit
+// is money in (+), a withdrawal or a fee money out (-). None of them is
+// profit or loss on betting ("deposits are not profits", M12 acceptance).
+// Immutable: a mistake is undone by a reversal, an entry of the same type
+// and the opposite amount that points at the original. Each entry can be
+// reversed once, and a reversal can't itself be reversed (re-enter instead).
+// ---------------------------------------------------------------------------
+
+export const MAX_CASH_MOVEMENT = 1_000_000;
+
+export type CashMovementCheck = { ok: true; draft: LedgerEntryDraft } | { ok: false; reason: string };
+
+/** A new deposit, withdrawal or fee; amount is what the user typed (positive). */
+export function cashMovementEntry(type: CashMovementType, amount: number, effectiveAt: string, now = new Date()): CashMovementCheck {
+  if (!Number.isFinite(amount) || amount <= 0) return { ok: false, reason: "Enter an amount above $0." };
+  if (amount > MAX_CASH_MOVEMENT) return { ok: false, reason: "That amount is too large." };
+  if (Math.round(amount * 100) !== amount * 100) return { ok: false, reason: "Use dollars and cents." };
+  const at = new Date(effectiveAt);
+  if (Number.isNaN(at.getTime())) return { ok: false, reason: "That date isn't valid." };
+  if (at.getTime() > now.getTime() + 5 * 60_000) return { ok: false, reason: "The date can't be in the future." };
+  return { ok: true, draft: { type, amount: type === "deposit" ? cents(amount) : cents(-amount), effectiveAt: at.toISOString() } };
+}
+
+export type ReversalCheck = { ok: true; draft: LedgerEntryDraft & { reversesId: string; sportsbookKey: string | null } } | { ok: false; reason: string };
+
+/** The entry that undoes `target`, if it may be undone. */
+export function reversalOf(target: LedgerEntry, all: Pick<LedgerEntry, "reversesId">[], now = new Date()): ReversalCheck {
+  if (!isCashMovement(target.type)) return { ok: false, reason: "Only deposits, withdrawals and fees can be reversed here; bet entries follow the bet." };
+  if (target.reversesId) return { ok: false, reason: "This entry is itself a reversal. Enter the movement again instead." };
+  if (all.some((e) => e.reversesId === target.id)) return { ok: false, reason: "This entry has already been reversed." };
+  return { ok: true, draft: { type: target.type, amount: cents(-target.amount), effectiveAt: now.toISOString(), reversesId: target.id, sportsbookKey: target.sportsbookKey } };
+}
+
+export interface CashSummary {
+  deposited: number;
+  withdrawn: number;
+  fees: number;
+  /** deposited - withdrawn: money still put in, not a profit figure. */
+  netDeposited: number;
+}
+
+/** Totals over cash movements (reversals cancel their originals); bet entries are ignored. */
+export function cashSummary(entries: Pick<LedgerEntry, "type" | "amount">[]): CashSummary {
+  let deposited = 0;
+  let withdrawn = 0;
+  let fees = 0;
+  for (const e of entries) {
+    if (e.type === "deposit") deposited += e.amount;
+    else if (e.type === "withdrawal") withdrawn -= e.amount;
+    else if (e.type === "fee") fees -= e.amount;
+  }
+  return { deposited: cents(deposited), withdrawn: cents(withdrawn), fees: cents(fees), netDeposited: cents(deposited - withdrawn) };
+}

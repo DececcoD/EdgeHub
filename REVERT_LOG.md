@@ -588,3 +588,50 @@ DELETE FROM "_prisma_migrations" WHERE migration_name = '20261207040000_ledger_o
 ## Change log
 
 - **2026-12-07**: migration applied to the local database (0 bets, 0 ledger rows, 60 events, 14,324 snapshots before and after; `npm run ledger -- check` reconciles; backfill dry run 0; test:real 86/86, database unchanged); committed with founder approval (not pushed).
+
+---
+
+# Revert log - deposits, withdrawals and fees (audit M12.04, 2026-12-08)
+
+## Restore point
+
+- Git tag `pre-cash-movements` = `5921932`.
+- Database backup taken first: `C:\Users\decec\Desktop\EdgeHub-backups\edgehub-pre-cash-movements-20261208.dump` (sha256 starts `d2798b366daaac55`).
+
+## What changed
+
+| Area | Files |
+|---|---|
+| Schema (additive) | `prisma/schema.prisma`; `prisma/migrations/20261208000000_cash_movements`: on `ledger_entries`, `betEntryId` becomes nullable, and adds `sportsbookId` and `reversesId` (unique) with foreign keys. No existing row changed |
+| Rules | `lib/ledger/entries.ts` (cash-movement types, `cashMovementEntry`, `reversalOf`, `cashSummary`; reconcile ignores cash rows) |
+| Storage | `lib/db/user-activity.ts`, `lib/mock/user-data.ts`, `lib/user-activity.ts` |
+| API / UI | new `app/api/v1/tracker/cash/route.ts`, `lib/api/schemas.ts`, new `components/portfolio/cash-movements.tsx`, `app/(app)/portfolio/page.tsx` |
+| Tests | `lib/ledger/entries.test.ts`, `lib/db/ledger.integration.test.ts`, new `e2e/cash-movements.spec.ts`, `scripts/regression-real.ts` (checks, and cleanup of its cash rows) |
+
+## Rollback options
+
+### A. Code only
+
+`git revert --no-commit <commit>`, rebuild and restart. Recorded cash rows stay in the table; the reverted code ignores them (they have no bet, so the bet reconciliation skips them).
+
+### B. Also undo the schema
+
+After A. This deletes the user-entered cash movements, which can't be rebuilt, so export them first (`/api/v1/account/export`, or `SELECT * FROM ledger_entries WHERE "betEntryId" IS NULL`):
+
+```sql
+DELETE FROM "ledger_entries" WHERE "betEntryId" IS NULL;
+ALTER TABLE "ledger_entries" DROP CONSTRAINT "ledger_entries_reversesId_fkey";
+ALTER TABLE "ledger_entries" DROP CONSTRAINT "ledger_entries_sportsbookId_fkey";
+DROP INDEX "ledger_entries_reversesId_key";
+ALTER TABLE "ledger_entries" DROP COLUMN "reversesId", DROP COLUMN "sportsbookId";
+ALTER TABLE "ledger_entries" ALTER COLUMN "betEntryId" SET NOT NULL;
+DELETE FROM "_prisma_migrations" WHERE migration_name = '20261208000000_cash_movements';
+```
+
+### C. Full restore
+
+`pg_restore --clean --if-exists` from the backup above. This loses everything written since, so prefer A.
+
+## Change log
+
+- **2026-12-08**: migration applied to the local database (1 user, 0 bets, 0 ledger rows, 60 events, 14,324 snapshots before and after; ledger check reconciles; test:real 89/89 with its rows cleaned up); committed with founder approval (not pushed).

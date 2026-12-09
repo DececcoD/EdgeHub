@@ -525,3 +525,19 @@ Audit M12.04 groundwork (`ledger_entries` existed but nothing wrote to it) and t
 **Not done (next):** deposits, withdrawals and fees (M12.04). They need entries that aren't tied to a bet; `betEntryId` is required today, so that is a schema decision for its own stage. Prediction-market positions don't write ledger entries yet; their table is separate, and so is that decision. Nothing reads the ledger in the UI yet: Portfolio figures still come from the bets, and the ledger is the cross-check.
 
 **Fixed while verifying:** a time bomb in the stage C test addition to `lib/db/account.integration.test.ts`. Its bet was dated 2026-12-01, so after 2026-12-08 00:00 UTC it fell outside the 7-day limit window and no limit event was recorded. It is now dated when the test runs.
+
+## Engineering decision: deposits, withdrawals and fees in the ledger (audit M12.04, 2026-12-08)
+
+M12 acceptance: "deposits are not profits".
+
+**Founder's choice:** the bet link on `ledger_entries` becomes optional, so cash movements live in the same ledger as bets (instead of a separate table). Bet entries are unchanged, and the bet link keeps its delete rule (`RESTRICT`).
+
+**What it does**
+- **Types:** `deposit` (+), `withdrawal` (−) and `fee` (−). Signed from the sportsbook account's side, like the bet entries.
+- **Recorded by the user** on Portfolio ("Deposits, withdrawals and fees"), or with `POST /api/v1/tracker/cash`. The sportsbook and the date are optional; a date can't be in the future; amounts are in whole cents, up to $1,000,000. Today's date stores the current time; an earlier day stores local noon. The first version sent 12:00 UTC, which refused deposits dated today before noon UTC; the e2e test caught it.
+- **Immutable:** a mistake is undone by a reversal, an entry of the same type with the opposite amount that points at the original (`reversesId`). Each entry can be reversed once; this is enforced by a unique index, so two simultaneous clicks can't both reverse it, and an integration test runs that race. A reversal can't itself be reversed: record the movement again instead.
+- **Kept apart from results:** the betting figures, limits, bet reconciliation and backfill ignore cash rows. Portfolio shows deposited, withdrawn and fees next to the all-time betting result, plus "result after fees" (betting result minus fees). Deposits and withdrawals never appear as a win or a loss.
+- **Account data:** export and deletion already covered the whole table and include cash rows; the memory store matches.
+- **Guards:** the route has the same eligibility and write rate-limit guards as the other tracker routes (both coverage tests pick it up).
+
+**Not done:** nothing is read from sportsbooks; it is the user's own record. There is no balance per sportsbook: we don't know the starting balance, and "balance" would suggest data we don't have. Prediction-market positions still have no ledger entries.

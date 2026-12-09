@@ -72,6 +72,10 @@ export const createBet = async (input: mem.CreateBetInput) => (inPostgres() ? db
 export const listBets = async (userId: string) => (inPostgres() ? db.listBets(userId) : mem.listBets(userId));
 /** Bet ledger, oldest first (backlog #11). */
 export const listLedgerEntries = async (userId: string) => (inPostgres() ? db.listLedgerEntries(userId) : mem.listLedgerEntries(userId));
+/** Deposits, withdrawals and fees (M12.04). */
+export const addCashMovement = async (userId: string, draft: import("./ledger/entries").LedgerEntryDraft, sportsbookKey: import("./types").SportsbookKey | null) =>
+  inPostgres() ? db.addCashMovement(userId, draft, sportsbookKey) : mem.addCashMovement(userId, draft, sportsbookKey);
+export const reverseCashMovement = async (userId: string, entryId: string) => (inPostgres() ? db.reverseCashMovement(userId, entryId) : mem.reverseCashMovement(userId, entryId));
 export const countBets = async (userId: string) => (inPostgres() ? db.countBets(userId) : mem.listBets(userId).length);
 export const settleTrackedBet = async (
   userId: string,

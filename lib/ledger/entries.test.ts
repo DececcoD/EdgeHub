@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { creditedSoFar, entriesForExistingBet, expectedBalance, reconcile, settlementEntries, stakeEntry, type LedgerEntryDraft } from "./entries";
+import { cashMovementEntry, cashSummary, creditedSoFar, entriesForExistingBet, expectedBalance, reconcile, reversalOf, settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft } from "./entries";
 import { settleBet, type BetStatus } from "../calc/settlement";
 import { createUser } from "../auth/user-store";
 import * as mem from "../mock/user-data";
@@ -103,5 +103,69 @@ describe("ledger in the memory store", () => {
     expect(mem.exportUserData(a.userId).ledgerEntries).toHaveLength(1);
     expect(mem.deleteUserData(a.userId).ledgerEntries).toBe(1);
     expect(mem.listLedgerEntries(a.userId)).toEqual([]);
+  });
+});
+
+describe("cash movements (pure, audit M12.04)", () => {
+  const NOW = new Date(AT);
+  const entry = (over: Partial<LedgerEntry>): LedgerEntry => ({ id: "c1", userId: "u", betEntryId: null, type: "deposit", amount: 100, effectiveAt: AT, sportsbookKey: null, reversesId: null, ...over });
+
+  it("signs from the account's side: deposit in, withdrawal and fee out", () => {
+    expect(cashMovementEntry("deposit", 100, AT, NOW)).toEqual({ ok: true, draft: { type: "deposit", amount: 100, effectiveAt: AT } });
+    expect(cashMovementEntry("withdrawal", 40.5, AT, NOW)).toMatchObject({ ok: true, draft: { amount: -40.5 } });
+    expect(cashMovementEntry("fee", 2.99, AT, NOW)).toMatchObject({ ok: true, draft: { amount: -2.99 } });
+  });
+
+  it("refuses zero, negative, fractional-cent, huge, invalid and future-dated amounts", () => {
+    for (const [amount, at] of [[0, AT], [-5, AT], [1.005, AT], [2_000_000, AT], [10, "not a date"], [10, "2026-12-09T00:00:00.000Z"]] as const) {
+      expect(cashMovementEntry("deposit", amount, at, NOW).ok, `${amount} ${at}`).toBe(false);
+    }
+  });
+
+  it("a reversal undoes once, with the opposite amount, and can't itself be reversed", () => {
+    const fee = entry({ id: "f1", type: "fee", amount: -3, sportsbookKey: "fanduel" });
+    const r = reversalOf(fee, [], NOW);
+    expect(r).toEqual({ ok: true, draft: { type: "fee", amount: 3, effectiveAt: AT, reversesId: "f1", sportsbookKey: "fanduel" } });
+    expect(reversalOf(fee, [{ reversesId: "f1" }], NOW)).toMatchObject({ ok: false });
+    expect(reversalOf(entry({ id: "r1", reversesId: "f1" }), [], NOW)).toMatchObject({ ok: false });
+    expect(reversalOf(entry({ type: "stake", amount: -10, betEntryId: "b" }), [], NOW)).toMatchObject({ ok: false });
+  });
+
+  it("summary: reversals cancel; bet entries are not cash movements", () => {
+    const entries = [
+      { type: "deposit", amount: 500 },
+      { type: "deposit", amount: 100 },
+      { type: "deposit", amount: -100 }, // reversal
+      { type: "withdrawal", amount: -200 },
+      { type: "fee", amount: -2.5 },
+      { type: "stake", amount: -50 },
+      { type: "settlement", amount: 95 }
+    ] as const;
+    expect(cashSummary([...entries])).toEqual({ deposited: 500, withdrawn: 200, fees: 2.5, netDeposited: 300 });
+  });
+
+  it("cash movements never affect bet reconciliation", () => {
+    const bets = [{ id: "a", stakeAmount: 10, oddsDecimal: 2, status: "open" as const, netProfit: 0, returnedAmount: 0 }];
+    expect(reconcile(bets, [{ betEntryId: "a", amount: -10 }, { betEntryId: null, amount: 500 }])).toEqual([]);
+  });
+});
+
+describe("cash movements in the memory store", () => {
+  it("record, reverse once, export and delete; other users unaffected; bet ledger still reconciles", () => {
+    const u = createUser(`cash-${Date.now()}@example.com`);
+    const other = createUser(`cash-other-${Date.now()}@example.com`);
+    const bet = mem.createBet({ userId: u.userId, eventId: "e", eventLabel: "A @ B", leagueKey: "nba", marketType: "moneyline", selectionLabel: "A", sportsbookKey: "fanduel", placedAt: AT, oddsAmerican: 100, stakeAmount: 10 });
+    const dep = mem.addCashMovement(u.userId, cashMovementEntry("deposit", 250, AT).ok ? (cashMovementEntry("deposit", 250, AT) as { draft: LedgerEntryDraft }).draft : (null as never), "draftkings");
+    expect(dep).toMatchObject({ type: "deposit", amount: 250, betEntryId: null, sportsbookKey: "draftkings", reversesId: null });
+    const rev = mem.reverseCashMovement(u.userId, dep.id);
+    expect(rev).toMatchObject({ ok: true, entry: { type: "deposit", amount: -250, reversesId: dep.id, sportsbookKey: "draftkings" } });
+    expect(mem.reverseCashMovement(u.userId, dep.id)).toMatchObject({ ok: false });
+    expect(mem.reverseCashMovement(other.userId, dep.id)).toMatchObject({ ok: false, reason: "No such entry." });
+    expect(cashSummary(mem.listLedgerEntries(u.userId)).deposited).toBe(0);
+    expect(reconcile(mem.listBets(u.userId), mem.listLedgerEntries(u.userId))).toEqual([]);
+    expect(bet.id).toBeTruthy();
+    expect(mem.exportUserData(u.userId).ledgerEntries).toHaveLength(3);
+    expect(mem.listLedgerEntries(other.userId)).toEqual([]);
+    expect(mem.deleteUserData(u.userId).ledgerEntries).toBe(3);
   });
 });

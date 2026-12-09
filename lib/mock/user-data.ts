@@ -8,7 +8,7 @@
 import { americanToDecimal, decimalToAmerican } from "../calc/odds";
 import { DEFAULT_MAX_BANKROLL_FRACTION } from "../calc/kelly";
 import { settleBet, type BetStatus } from "../calc/settlement";
-import { settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft } from "../ledger/entries";
+import { reversalOf, settlementEntries, stakeEntry, type LedgerEntry, type LedgerEntryDraft } from "../ledger/entries";
 import { settlePredictionPosition } from "../calc/prediction-settlement";
 import type {
   AlertDef,
@@ -124,13 +124,27 @@ export function listBets(userId: string): TrackedBet[] {
 // Bet ledger (backlog #11) - same entries as Postgres, see lib/ledger/entries.ts.
 const ledgerByUser = new Map<string, LedgerEntry[]>();
 let ledgerSeq = 1;
-function addLedger(userId: string, betEntryId: string, drafts: LedgerEntryDraft[]): void {
+function addLedger(userId: string, betEntryId: string | null, drafts: LedgerEntryDraft[], extra: { sportsbookKey?: string | null; reversesId?: string | null } = {}): LedgerEntry[] {
   const list = ledgerByUser.get(userId) ?? [];
-  for (const d of drafts) list.push({ ...d, id: `ledger_${(ledgerSeq++).toString(36)}`, userId, betEntryId });
+  const added = drafts.map((d) => ({ ...d, id: `ledger_${(ledgerSeq++).toString(36)}`, userId, betEntryId, sportsbookKey: extra.sportsbookKey ?? null, reversesId: extra.reversesId ?? null }));
+  list.push(...added);
   ledgerByUser.set(userId, list);
+  return added;
 }
 export function listLedgerEntries(userId: string): LedgerEntry[] {
   return [...(ledgerByUser.get(userId) ?? [])];
+}
+/** A deposit, withdrawal or fee (M12.04); the draft comes from lib/ledger/entries.ts cashMovementEntry. */
+export function addCashMovement(userId: string, draft: LedgerEntryDraft, sportsbookKey: SportsbookKey | null): LedgerEntry {
+  return addLedger(userId, null, [draft], { sportsbookKey })[0]!;
+}
+export function reverseCashMovement(userId: string, entryId: string): { ok: true; entry: LedgerEntry } | { ok: false; reason: string } {
+  const all = listLedgerEntries(userId);
+  const target = all.find((e) => e.id === entryId);
+  if (!target) return { ok: false, reason: "No such entry." };
+  const check = reversalOf(target, all);
+  if (!check.ok) return check;
+  return { ok: true, entry: addLedger(userId, null, [check.draft], { sportsbookKey: check.draft.sportsbookKey, reversesId: check.draft.reversesId })[0]! };
 }
 
 export function settleTrackedBet(
